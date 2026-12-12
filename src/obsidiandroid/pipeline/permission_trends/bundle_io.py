@@ -6,6 +6,7 @@ import shutil
 import zipfile
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import pandas as pd
 
@@ -13,6 +14,7 @@ from config import app_config
 from obsidiandroid.cli.ui import display as du
 from obsidiandroid.common import output_hygiene as oh
 from obsidiandroid.common import output_paths
+from obsidiandroid.common.preserve_directory import publish_staged_directory
 from obsidiandroid.common.runtime_paths import resolve_diagnostics_dir
 from obsidiandroid.pipeline.permission_trends.bundle_manifest import resolve_bundle_artifact_dir
 from obsidiandroid.pipeline.permission_trends.constants import (
@@ -172,10 +174,12 @@ def copy_permission_bundle_to_latest(bundle_dir: Path) -> Path | None:
     if not isinstance(bundle_dir, Path) or not bundle_dir.exists():
         return None
     latest_dir = output_paths.bundles_root() / "latest" / "permission_trends"
+    staging = latest_dir.with_name(f".{latest_dir.name}.staging-{uuid4().hex}")
     try:
-        if latest_dir.exists():
-            shutil.rmtree(latest_dir)
-        shutil.copytree(bundle_dir, latest_dir)
+        latest_dir.parent.mkdir(parents=True, exist_ok=True)
+        staging.mkdir()
+        shutil.copytree(bundle_dir, staging, dirs_exist_ok=True)
+        publish_staged_directory(staging, latest_dir)
         return latest_dir
     except Exception as exc:
         du.print_warning(f"[REPORT] Latest permission bundle copy skipped (non-fatal): {exc}")

@@ -1953,7 +1953,7 @@ def test_build_paper_ablation_table_normalizes_current_runtime_feature_sets(tmp_
 
 
 def test_build_strict_paper2_exports_skips_when_paper_mode_disabled(tmp_path: Path) -> None:
-    """Non-paper runs must not leave paper_exports artifacts."""
+    """Skipping publication preserves earlier artifacts without advertising them."""
     run_root = tmp_path / "output" / "runs" / "rnp"
     diagnostics_dir = run_root / "diagnostics"
     stale = run_root / "paper_exports" / "figures" / "stale.png"
@@ -1973,7 +1973,7 @@ def test_build_strict_paper2_exports_skips_when_paper_mode_disabled(tmp_path: Pa
 
     assert out["artifact_paths"] == []
     assert out["profile"]["enabled"] is False
-    assert not (run_root / "paper_exports").exists()
+    assert stale.read_bytes() == b"old"
 
 
 def test_build_strict_paper2_exports_writes_machine_manifest(tmp_path: Path, monkeypatch) -> None:
@@ -2100,11 +2100,11 @@ def test_build_strict_paper2_exports_fails_closed_when_required_artifact_missing
     assert not (run_root / "paper_exports").exists()
 
 
-def test_build_strict_paper2_exports_cleans_temp_on_late_validation_failure(
+def test_build_strict_paper2_exports_preserves_temp_on_late_validation_failure(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
-    """Late strict-validation failures should leave no partial paper_exports."""
+    """Late validation failures preserve prior output and the partial staging directory."""
     output_root = tmp_path / "output"
     run_id = "rlate"
     run_root = output_root / "runs" / run_id
@@ -2114,6 +2114,9 @@ def test_build_strict_paper2_exports_cleans_temp_on_late_validation_failure(
         family_count=1,
         use_single_family_pair=True,
     )
+    previous = run_root / "paper_exports" / "previous.txt"
+    previous.parent.mkdir(parents=True, exist_ok=True)
+    previous.write_text("preserve", encoding="utf-8")
     monkeypatch.setattr(stage_manifest.app_config, "PAPER2_STRICT_EXPORT_PROFILE", True, raising=False)
 
     with pytest.raises(ValueError):
@@ -2133,6 +2136,6 @@ def test_build_strict_paper2_exports_cleans_temp_on_late_validation_failure(
             paper_mode=True,
         )
 
-    assert not (run_root / "paper_exports").exists()
+    assert previous.read_text(encoding="utf-8") == "preserve"
     temp_dirs = list(run_root.glob("paper_exports.__tmp__*"))
-    assert not temp_dirs
+    assert len(temp_dirs) == 1 and temp_dirs[0].is_dir()
