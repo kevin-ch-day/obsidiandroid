@@ -1,9 +1,17 @@
 #!/usr/bin/env python3
-"""Create narrowly scoped local Core service accounts after explicit approval."""
+"""Create narrowly scoped local Core service accounts after explicit approval.
+
+The apply path requires a private explicit client option file, the exact observed
+server hostname:port and the exact Core,Erebus schema pair. It checks server
+identity before issuing account or grant statements. This is a local safeguard,
+not authorization to change any database or a defense against a concurrent
+replacement of the client option file.
+"""
 
 from __future__ import annotations
 
 import argparse
+import configparser
 from datetime import UTC, datetime
 import json
 from pathlib import Path
@@ -174,15 +182,41 @@ def _failure_receipt(
     }
 
 
+def _validate_admin_client(option_file: Path) -> None:
+    from scripts.core_migration.explicit_rehearsal_target import require_explicit_rehearsal_transport
+
+    require_explicit_rehearsal_transport(option_file)
+    parser = configparser.ConfigParser(interpolation=None)
+    try:
+        parser.read(option_file, encoding="utf-8")
+    except (configparser.Error, OSError, UnicodeError):
+        raise ValueError("unsupported administrator client configuration") from None
+    allowed = {"user", "password", "host", "port", "socket", "protocol", "ssl_ca", "ssl_cert", "ssl_key", "charset"}
+    if parser.sections() != ["client"] or parser.defaults() or set(parser["client"]) - allowed:
+        raise ValueError("unsupported administrator client configuration")
+
+
+def _verify_server_identity(cursor, expected: str) -> None:
+    cursor.execute("SELECT @@hostname,@@port")
+    row = cursor.fetchone()
+    if not row or not row[0] or expected != f"{row[0]}:{row[1]}":
+        raise ValueError("server identity does not match confirmation")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apply", action="store_true")
-    parser.add_argument("--option-file", type=Path, default=Path.home() / ".my.cnf")
+    parser.add_argument("--option-file", type=Path, required=True)
+    parser.add_argument("--confirm-server", help="Exact server hostname:port required with --apply.")
+    parser.add_argument("--confirm-schemas", help="Exact comma-separated Core and Erebus schemas required with --apply.")
     parser.add_argument("--secret-root", type=Path, default=Path.home() / ".config" / "obsidiandroid" / "core-accounts")
     parser.add_argument("--receipt", type=Path, required=True)
     args = parser.parse_args()
-    if not args.option_file.is_file():
+    if args.apply and (not args.confirm_server or args.confirm_schemas != f"{CORE},{EREBUS}"):
+        parser.error("--apply requires exact --confirm-server and --confirm-schemas")
+    if not args.option_file.is_file() or args.option_file.stat().st_mode & 0o077:
         raise SystemExit("Refusing: protected MariaDB administrator option file is unavailable")
+    _validate_admin_client(args.option_file)
     plan = {"host": HOST, "roles": ROLES, "authentication_plugin": "mysql_native_password", "migrator_locked": True, "grants": list(grant_plan())}
     if not args.apply:
         print(json.dumps({"dry_run": True, "plan": plan}, indent=2, sort_keys=True))
@@ -196,6 +230,7 @@ def main() -> int:
     applied_grants: list[str] = []
     credential_reference_state = "not_attempted"
     try:
+        _verify_server_identity(cursor, args.confirm_server)
         _assert_absent(cursor)
         created = _create_accounts(cursor, passwords)
         for statement in grant_plan():
