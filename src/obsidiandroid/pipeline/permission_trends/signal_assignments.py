@@ -207,7 +207,8 @@ def assign_permission_signal_keys(
     work = work.dropna(subset=["sample_id"]).copy()
     work["sample_id"] = work["sample_id"].astype(int)
     work["permission_string"] = work["permission_string"].fillna("").astype(str).str.strip().str.lower()
-    work["permission_source"] = work.get("permission_source", "").fillna("").astype(str).str.upper()
+    source = work.get("permission_source", pd.Series("", index=work.index, dtype="object"))
+    work["permission_source"] = source.fillna("").astype(str).str.upper()
     for col in (
         "governance_precedence",
         "effective_source_family_key",
@@ -249,15 +250,15 @@ def assign_permission_signal_keys(
         re.compile(r"\.permission\.mipush_receive$", re.IGNORECASE),
         re.compile(r"\.permission\.push_provider$", re.IGNORECASE),
         re.compile(r"\.permission\.process_push_msg$", re.IGNORECASE),
-        re.compile(r"getui\.permission\.getuiservice\.", re.IGNORECASE),
+        re.compile(r"^getui\.permission\.getuiservice\.", re.IGNORECASE),
         re.compile(r"\.permission\.kubi_message$", re.IGNORECASE),
     ]
     launcher_patterns = [
-        re.compile(r"com\.anddoes\.launcher\.permission\.update_count$", re.IGNORECASE),
-        re.compile(r"com\.majeur\.launcher\.permission\.update_badge$", re.IGNORECASE),
-        re.compile(r"me\.everything\.badger\.permission\.", re.IGNORECASE),
-        re.compile(r"com\.android\.launcher[23]\.permission\.", re.IGNORECASE),
-        re.compile(r"com\.google\.android\.launcher\.permission\.", re.IGNORECASE),
+        re.compile(r"^com\.anddoes\.launcher\.permission\.update_count$", re.IGNORECASE),
+        re.compile(r"^com\.majeur\.launcher\.permission\.update_badge$", re.IGNORECASE),
+        re.compile(r"^me\.everything\.badger\.permission\.", re.IGNORECASE),
+        re.compile(r"^com\.android\.launcher[23]\.permission\.", re.IGNORECASE),
+        re.compile(r"^com\.google\.android\.launcher\.permission\.", re.IGNORECASE),
         re.compile(r"\.permission\.(?:read_settings|write_settings|receive_first_load_broadcast|receive_launch_broadcasts)$", re.IGNORECASE),
         re.compile(r"\.permission\.(?:install_shortcut|uninstall_shortcut)$", re.IGNORECASE),
         re.compile(r"\.permission\.(?:read_theme|receive_theme_update)$", re.IGNORECASE),
