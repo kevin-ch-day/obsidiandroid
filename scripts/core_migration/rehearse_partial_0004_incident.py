@@ -41,6 +41,9 @@ def _utc_target() -> str:
 
 
 def _connect(option_file: Path, database: str | None = None):
+    from scripts.core_migration.explicit_rehearsal_target import require_explicit_rehearsal_transport
+
+    require_explicit_rehearsal_transport(option_file)
     kwargs: dict[str, Any] = {"option_files": str(option_file), "autocommit": False}
     if database:
         kwargs["database"] = database
@@ -49,7 +52,7 @@ def _connect(option_file: Path, database: str | None = None):
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--option-file", type=Path, default=Path.home() / ".my.cnf")
+    parser.add_argument("--option-file", type=Path, required=True)
     parser.add_argument("--target", default=_utc_target())
     parser.add_argument("--receipt-dir", type=Path, required=True)
     parser.add_argument("--keep-schema", action="store_true")

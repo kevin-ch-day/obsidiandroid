@@ -194,8 +194,8 @@ def _validate_synthetic_states(factory, target: str) -> dict[str, Any]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--target", default=_utc_target())
-    parser.add_argument("--unix-socket", default="/var/lib/mysql/mysql.sock")
-    parser.add_argument("--option-file", type=Path, default=Path.home() / ".my.cnf")
+    parser.add_argument("--unix-socket", required=True)
+    parser.add_argument("--option-file", type=Path, required=True)
     parser.add_argument("--receipt", type=Path, required=True)
     args = parser.parse_args()
     target = validate_target_name(args.target)
