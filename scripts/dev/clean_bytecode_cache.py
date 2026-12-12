@@ -13,6 +13,8 @@ def clean_bytecode_cache(
     target_root: Path | str,
     *,
     exclude_dirs: list[str] | None = None,
+    apply: bool = False,
+    confirm_target: str | None = None,
 ) -> None:
     """Delete ``__pycache__`` trees, log files under ``target_root``, and local junk artifacts.
 
@@ -22,6 +24,11 @@ def clean_bytecode_cache(
             is skipped (e.g. ``["venv", ".venv"]``).
     """
     root = Path(target_root).resolve()
+    if apply and confirm_target != str(root):
+        raise ValueError("confirm_target must equal the resolved cleanup root")
+    if not apply:
+        print("Dry-run only; no files changed. Applying requires the exact resolved root.")
+        return
     if not root.is_dir():
         return
     excluded = {str(x).strip() for x in (exclude_dirs or []) if str(x).strip()}
@@ -109,8 +116,14 @@ def main(argv: list[str] | None = None) -> int:
         metavar="DIR",
         help="Path component under root to skip for __pycache__ removal (repeatable).",
     )
+    parser.add_argument("--apply", action="store_true", help="Apply cleanup; default is dry-run.")
+    parser.add_argument("--confirm-target", help="Exact resolved cleanup root required with --apply.")
     args = parser.parse_args(argv)
-    clean_bytecode_cache(args.path, exclude_dirs=list(args.exclude))
+    if args.apply and args.confirm_target != str(Path(args.path).resolve()):
+        parser.error("--apply requires --confirm-target equal to the resolved cleanup root")
+    clean_bytecode_cache(
+        args.path, exclude_dirs=list(args.exclude), apply=args.apply, confirm_target=args.confirm_target
+    )
     return 0
 
 
