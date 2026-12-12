@@ -539,9 +539,16 @@ def main() -> None:
         help="Also prune redundant legacy layout dirs from the preserved latest run(s).",
     )
     parser.add_argument("--apply", action="store_true", help="Apply deletions (default is dry-run).")
+    parser.add_argument("--confirm-output-dir", help="Exact resolved output root required with --apply.")
+    parser.add_argument("--confirm-log-dir", help="Exact resolved log root required with --apply.")
     args = parser.parse_args()
 
     output_dir = Path(args.output_dir)
+    if args.apply and (
+        args.confirm_output_dir != str(output_dir.resolve())
+        or args.confirm_log_dir != str(project_logs_root().resolve())
+    ):
+        parser.error("--apply requires exact --confirm-output-dir and --confirm-log-dir")
     if not output_dir.exists():
         print(f"Output directory not found: {output_dir}")
         return
@@ -590,7 +597,7 @@ def main() -> None:
         print(f" - {target}")
 
     if not args.apply:
-        print("\nDry-run only. Re-run with --apply to delete.")
+        print("\nDry-run only. Applying requires --apply and confirmation of both resolved roots.")
         return
 
     for target in targets:
