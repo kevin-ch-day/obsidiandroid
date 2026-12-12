@@ -23,6 +23,12 @@ from .revisions import validate_page, history_page
 
 logger = logging.getLogger(__name__)
 
+_NATIVE_INTERFACE_ERRORS: tuple[type[Exception], ...] = ()
+if mysql.connector.HAVE_CEXT:
+    from mysql.connector.connection_cext import MySQLInterfaceError
+
+    _NATIVE_INTERFACE_ERRORS = (MySQLInterfaceError,)
+
 
 class AssessmentPersistenceError(RuntimeError):
     """Credential-free storage boundary error; original exception is chained."""
@@ -87,6 +93,18 @@ class MariaDBAssessmentStore:
         if self.failure_hook:
             self.failure_hook(stage)
 
+    @staticmethod
+    def _commit(conn) -> None:
+        try:
+            conn.commit()
+        except _NATIVE_INTERFACE_ERRORS as exc:
+            # Connector/Python's C implementation can expose its underlying
+            # interface error directly from commit().
+            raise AssessmentPersistenceError(
+                f"Assessment commit outcome is unknown (errno={getattr(exc, 'errno', None)}); "
+                "inspect current before replay"
+            ) from exc
+
     def append(self, body: dict, *, assessed_at_utc: str) -> dict:
         """Atomically append or reuse latest input; retry only known rollback errors.
 
@@ -116,7 +134,7 @@ class MariaDBAssessmentStore:
                         )
                         last = cur.fetchone()
                         if last and last[2] == key:
-                            conn.commit()
+                            self._commit(conn)
                             return json.loads(last[3])
                         revision, previous = (
                             (last[1] + 1, last[0]) if last else (1, None)
@@ -154,7 +172,7 @@ class MariaDBAssessmentStore:
                         )
                         self._hook("after_revision_insert")
                         self._hook("before_commit")
-                    conn.commit()
+                    self._commit(conn)
                     return result
             except mysql.connector.Error as exc:
                 if exc.errno in (1205, 1213) and attempt < self.max_retries:

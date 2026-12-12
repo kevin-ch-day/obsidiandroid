@@ -15,6 +15,7 @@ from obsidiandroid.assessment import (
     compose_assessment,
 )
 from obsidiandroid.assessment.mariadb_store import (
+    AssessmentPersistenceError,
     MariaDBAssessmentStore,
 )
 from obsidiandroid.assessment import schema
@@ -238,6 +239,26 @@ def test_cleanup_error_does_not_hide_deadlock_retry():
         == 1
     )
     assert first.closed and second.closed
+
+
+def test_native_commit_error_reports_unknown_outcome_without_retry(caplog):
+    native = pytest.importorskip("_mysql_connector")
+    error = native.MySQLInterfaceError("SECRET native connection detail")
+    error.errno = 2013
+    connection = BadCleanupConnection(error)
+    connections = iter([connection])
+    store = MariaDBAssessmentStore(lambda: next(connections), database=DB)
+
+    with pytest.raises(
+        AssessmentPersistenceError, match=r"outcome is unknown \(errno=2013\)"
+    ) as failure:
+        store.append(
+            compose_assessment(SHA, evidence(), code_version="fixture"),
+            assessed_at_utc=TIME,
+        )
+    assert failure.value.__cause__ is error
+    assert connection.closed
+    assert "SECRET" not in str(failure.value) + caplog.text
 
 
 @pytest.mark.parametrize(
