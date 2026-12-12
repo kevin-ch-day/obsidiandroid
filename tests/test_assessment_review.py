@@ -261,6 +261,20 @@ def test_native_commit_error_reports_unknown_outcome_without_retry(caplog):
     assert "SECRET" not in str(failure.value) + caplog.text
 
 
+def test_connector_commit_error_reports_unknown_outcome_without_retry(caplog):
+    error = mysql.connector.OperationalError(errno=2013, msg="SECRET connection detail")
+    connection = BadCleanupConnection(error)
+    connections = iter([connection])
+    store = MariaDBAssessmentStore(lambda: next(connections), database=DB)
+    with pytest.raises(AssessmentPersistenceError, match=r"outcome is unknown \(errno=2013\)") as failure:
+        store.append(
+            compose_assessment(SHA, evidence(), code_version="fixture"), assessed_at_utc=TIME
+        )
+    assert failure.value.__cause__ is error
+    assert connection.closed
+    assert "SECRET" not in str(failure.value) + caplog.text
+
+
 @pytest.mark.parametrize(
     "section",
     ["objects", "columns", "indexes", "checks", "foreign_keys", "triggers", "views"],

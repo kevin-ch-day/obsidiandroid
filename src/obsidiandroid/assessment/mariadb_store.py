@@ -23,11 +23,13 @@ from .revisions import validate_page, history_page
 
 logger = logging.getLogger(__name__)
 
-_NATIVE_INTERFACE_ERRORS: tuple[type[Exception], ...] = ()
+_RETRYABLE_ROLLBACK_ERRORS = (1205, 1213)
+_COMMIT_ERRORS: tuple[type[Exception], ...] = (mysql.connector.Error,)
 if mysql.connector.HAVE_CEXT:
+    # Connector/Python's C implementation can expose its raw interface error.
     from mysql.connector.connection_cext import MySQLInterfaceError
 
-    _NATIVE_INTERFACE_ERRORS = (MySQLInterfaceError,)
+    _COMMIT_ERRORS += (MySQLInterfaceError,)
 
 
 class AssessmentPersistenceError(RuntimeError):
@@ -97,9 +99,10 @@ class MariaDBAssessmentStore:
     def _commit(conn) -> None:
         try:
             conn.commit()
-        except _NATIVE_INTERFACE_ERRORS as exc:
-            # Connector/Python's C implementation can expose its underlying
-            # interface error directly from commit().
+        except _COMMIT_ERRORS as exc:
+            if isinstance(exc, mysql.connector.Error) and exc.errno in _RETRYABLE_ROLLBACK_ERRORS:
+                raise
+            # The server may have committed before the response was lost.
             raise AssessmentPersistenceError(
                 f"Assessment commit outcome is unknown (errno={getattr(exc, 'errno', None)}); "
                 "inspect current before replay"
@@ -134,48 +137,47 @@ class MariaDBAssessmentStore:
                         )
                         last = cur.fetchone()
                         if last and last[2] == key:
-                            self._commit(conn)
-                            return json.loads(last[3])
-                        revision, previous = (
-                            (last[1] + 1, last[0]) if last else (1, None)
-                        )
-                        assessment_id = digest(
-                            dict(
-                                artifact_sha256=sha,
-                                input_digest=key,
+                            result = json.loads(last[3])
+                        else:
+                            revision, previous = (
+                                (last[1] + 1, last[0]) if last else (1, None)
+                            )
+                            assessment_id = digest(
+                                dict(
+                                    artifact_sha256=sha,
+                                    input_digest=key,
+                                    revision=revision,
+                                    previous_assessment_id=previous,
+                                )
+                            )
+                            result = dict(
+                                body,
+                                assessment_id=assessment_id,
                                 revision=revision,
                                 previous_assessment_id=previous,
+                                assessed_at_utc=assessed_at_utc,
                             )
-                        )
-                        result = dict(
-                            body,
-                            assessment_id=assessment_id,
-                            revision=revision,
-                            previous_assessment_id=previous,
-                            assessed_at_utc=assessed_at_utc,
-                        )
-                        # Fields and provenance share one JSON document/INSERT, never
-                        # independent partially committed rows.
-                        encoded = canonical_json(result)
-                        self._hook("after_fields_and_provenance_serialized")
-                        cur.execute(
-                            "INSERT INTO core_assessment_revision (assessment_id,artifact_sha256,revision,previous_assessment_id,input_digest,assessed_at_utc,result_json) VALUES (%s,%s,%s,%s,%s,%s,%s)",
-                            (
-                                assessment_id,
-                                sha,
-                                revision,
-                                previous,
-                                key,
-                                assessed_at_utc,
-                                encoded,
-                            ),
-                        )
-                        self._hook("after_revision_insert")
-                        self._hook("before_commit")
+                            # Fields and provenance share one atomic JSON insert.
+                            encoded = canonical_json(result)
+                            self._hook("after_fields_and_provenance_serialized")
+                            cur.execute(
+                                "INSERT INTO core_assessment_revision (assessment_id,artifact_sha256,revision,previous_assessment_id,input_digest,assessed_at_utc,result_json) VALUES (%s,%s,%s,%s,%s,%s,%s)",
+                                (
+                                    assessment_id,
+                                    sha,
+                                    revision,
+                                    previous,
+                                    key,
+                                    assessed_at_utc,
+                                    encoded,
+                                ),
+                            )
+                            self._hook("after_revision_insert")
+                            self._hook("before_commit")
                     self._commit(conn)
                     return result
             except mysql.connector.Error as exc:
-                if exc.errno in (1205, 1213) and attempt < self.max_retries:
+                if exc.errno in _RETRYABLE_ROLLBACK_ERRORS and attempt < self.max_retries:
                     time.sleep(0.01 * (attempt + 1))
                     continue
                 raise AssessmentPersistenceError(
