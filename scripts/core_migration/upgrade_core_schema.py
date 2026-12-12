@@ -10,7 +10,6 @@ from __future__ import annotations
 import argparse
 from datetime import UTC, datetime
 from getpass import getuser
-from hashlib import sha256
 import json
 from pathlib import Path
 import subprocess
@@ -118,12 +117,12 @@ def detect_unledgered_physical_ddl(tables: list[str], applied: dict[str, str]) -
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--option-file", type=Path, default=Path.home() / ".my.cnf")
+    parser.add_argument("--option-file", type=Path, required=True)
     parser.add_argument("--receipt", type=Path, required=True)
     parser.add_argument("--approve-production-upgrade", action="store_true")
     parser.add_argument("--approved-current-user", required=True)
     parser.add_argument("--approved-server-attestation-sha256", default=None)
-    parser.add_argument("--target-database", default=PRODUCTION_CORE)
+    parser.add_argument("--target-database", required=True)
     parser.add_argument(
         "--allow-unledgered-physical-ddl-after-reconciliation",
         action="store_true",
@@ -132,9 +131,11 @@ def main() -> int:
     args = parser.parse_args()
     if args.receipt.exists():
         raise SystemExit(f"Upgrade blocked: receipt already exists: {args.receipt}")
-    if not args.option_file.is_file():
-        raise SystemExit("Upgrade blocked: option file unavailable")
+    if not args.option_file.is_file() or args.option_file.stat().st_mode & 0o077:
+        raise SystemExit("Upgrade blocked: private option file unavailable")
+    from scripts.core_migration.explicit_rehearsal_target import require_explicit_rehearsal_transport
 
+    require_explicit_rehearsal_transport(args.option_file)
     repo_checksums = verify_repository_migration_checksums(MIGRATIONS)
     head = _git_head()
     discovered = discover_migrations(MIGRATIONS)
