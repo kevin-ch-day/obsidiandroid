@@ -482,7 +482,23 @@ def _collect_targets(
     return unique_targets
 
 
+def _validate_cleanup_targets(targets: list[Path], allowed_roots: list[Path]) -> None:
+    roots = [root.resolve() for root in allowed_roots]
+    for target in targets:
+        if target.is_symlink():
+            raise ValueError("cleanup target is a symlink")
+        resolved = target.resolve()
+        if not any(resolved.is_relative_to(root) for root in roots):
+            raise ValueError("cleanup target resolves outside confirmed roots")
+        if target.is_dir() and any(child.is_symlink() for child in target.rglob("*")):
+            raise ValueError("cleanup target contains a symlink")
+
+
 def _remove_path(path: Path) -> None:
+    if path.is_symlink():
+        raise ValueError("cleanup target is a symlink")
+    if path.is_dir() and any(child.is_symlink() for child in path.rglob("*")):
+        raise ValueError("cleanup target contains a symlink")
     if path.is_dir():
         for child in sorted(path.rglob("*"), reverse=True):
             if child.is_file():
@@ -566,6 +582,19 @@ def main() -> None:
         keep_runtime_logs=max(0, args.keep_runtime_logs),
         prune_preserved_legacy=bool(args.prune_preserved_legacy),
     )
+    if args.apply:
+        logs_root = project_logs_root()
+        mutation_paths = [
+            *targets,
+            logs_root / "runtime",
+            output_dir / "diagnostics" / "latest_run_pointer.json",
+            output_dir / "promoted" / "latest_run.txt",
+            output_dir / "promoted" / "latest_run_manifest.json",
+        ]
+        try:
+            _validate_cleanup_targets(mutation_paths, [output_dir, logs_root])
+        except (OSError, ValueError) as exc:
+            parser.error(str(exc))
     pointers_synced = False
     if not targets:
         empty_runtime_dirs_removed = 0

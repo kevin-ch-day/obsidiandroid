@@ -542,3 +542,71 @@ def test_cleanup_defaults_to_no_mutation(tmp_path, monkeypatch, capsys):
     coa.main()
     assert sentinel.read_text(encoding="utf-8") == "synthetic"
     assert "Dry-run only" in capsys.readouterr().out
+
+
+def test_remove_path_refuses_directory_symlink(tmp_path):
+    import pytest
+
+    external = tmp_path / "external"
+    external.mkdir()
+    sentinel = external / "synthetic.txt"
+    sentinel.write_text("synthetic", encoding="utf-8")
+    link = tmp_path / "link"
+    link.symlink_to(external, target_is_directory=True)
+    with pytest.raises(ValueError, match="symlink"):
+        coa._remove_path(link)
+    assert sentinel.read_text(encoding="utf-8") == "synthetic"
+
+
+def test_cleanup_preflight_refuses_symlink_parent_escape(tmp_path):
+    import pytest
+
+    output = tmp_path / "output"
+    output.mkdir(exist_ok=True)
+    external = tmp_path / "external"
+    external.mkdir()
+    (external / "synthetic.txt").write_text("synthetic", encoding="utf-8")
+    (output / "link").symlink_to(external, target_is_directory=True)
+    with pytest.raises(ValueError, match="outside"):
+        coa._validate_cleanup_targets([output / "link" / "synthetic.txt"], [output, tmp_path / "logs"])
+
+
+def test_cleanup_preflights_all_targets_before_any_deletion(tmp_path, monkeypatch):
+    import pytest
+
+    output = tmp_path / "output"
+    output.mkdir(exist_ok=True)
+    logs = tmp_path / "logs"
+    safe = output / "safe.txt"
+    safe.write_text("synthetic", encoding="utf-8")
+    external = tmp_path / "external"
+    external.mkdir()
+    outside = external / "synthetic.txt"
+    outside.write_text("synthetic", encoding="utf-8")
+    (output / "link").symlink_to(external, target_is_directory=True)
+    monkeypatch.setattr(coa, "project_logs_root", lambda: logs)
+    monkeypatch.setattr(coa, "_collect_targets", lambda *a, **kw: [safe, output / "link" / outside.name])
+    monkeypatch.setattr(
+        "sys.argv",
+        ["cleanup_output_artifacts.py", "--output-dir", str(output), "--apply",
+         "--confirm-output-dir", str(output.resolve()), "--confirm-log-dir", str(logs.resolve())],
+    )
+    with pytest.raises(SystemExit) as exc:
+        coa.main()
+    assert exc.value.code == 2
+    assert safe.exists() and outside.exists()
+
+
+def test_remove_path_refuses_nested_symlink_before_removing_siblings(tmp_path):
+    import pytest
+
+    target = tmp_path / "target"
+    target.mkdir()
+    sibling = target / "synthetic.txt"
+    sibling.write_text("synthetic", encoding="utf-8")
+    external = tmp_path / "external"
+    external.mkdir()
+    (target / "link").symlink_to(external, target_is_directory=True)
+    with pytest.raises(ValueError, match="symlink"):
+        coa._remove_path(target)
+    assert sibling.exists()
