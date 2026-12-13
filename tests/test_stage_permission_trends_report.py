@@ -2983,3 +2983,11 @@ def test_consensus_correlation_is_unavailable_with_no_eligible_samples():
     )
     assert report.loc[0, "n_samples"] == 0
     assert pd.isna(report.loc[0, "spearman_rho"])
+
+
+@pytest.mark.parametrize("group", ["banker", "other"])
+def test_banker_enrichment_requires_both_groups(group):
+    samples = pd.DataFrame({"sample_id": [1], "type_slug": [group]})
+    matrix = pd.DataFrame({"sample_id": [1], "example_feature": [1]})
+    result = report_stage._build_banker_permission_enrichment(samples, matrix, "run", set())
+    assert result.empty
