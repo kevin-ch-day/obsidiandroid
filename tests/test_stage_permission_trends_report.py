@@ -2991,3 +2991,30 @@ def test_banker_enrichment_requires_both_groups(group):
     matrix = pd.DataFrame({"sample_id": [1], "example_feature": [1]})
     result = report_stage._build_banker_permission_enrichment(samples, matrix, "run", set())
     assert result.empty
+
+
+def test_discriminability_uses_only_observed_matrix_rows(monkeypatch):
+    samples = pd.DataFrame({
+        "sample_id": [1, 2, 3, 4, 5],
+        "type_slug": ["a", "b", "a", "b", "a"],
+        "permission_status": ["VALID", "VALID_EMPTY", "MISSING", "VALID", "VALID"],
+    })
+    matrix = pd.DataFrame({"sample_id": [1, 2, 3, 4], "feature": [1, 0, 1, "unavailable"]})
+    observed = []
+    def record(labels, present):
+        observed.append((labels.tolist(), present.tolist()))
+        return 1.0, 0.0
+    monkeypatch.setattr(stats, "chi2_presence_vs_multiclass", record)
+    monkeypatch.setattr(stats, "mutual_information_scores", lambda *_: [0.0])
+    result = stats.build_permission_discriminability_rank(samples, matrix, "run")
+    assert observed == [(["a", "b"], [1, 0])]
+    assert result.loc[0, "global_support"] == 1
+    matrix.loc[1, "feature"] = 1
+    with pytest.raises(ValueError, match="VALID_EMPTY"):
+        stats.build_permission_discriminability_rank(samples, matrix, "run")
+
+
+def test_discriminability_returns_no_rank_for_unavailable_legacy_matrix():
+    samples = pd.DataFrame({"sample_id": [1], "type_slug": ["a"]})
+    matrix = pd.DataFrame({"sample_id": [1], "feature": ["unavailable"]})
+    assert stats.build_permission_discriminability_rank(samples, matrix, "run").empty
