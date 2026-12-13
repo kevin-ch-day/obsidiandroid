@@ -36,6 +36,21 @@ def test_pairwise_inputs_require_matching_unique_samples_and_binary_values() -> 
         pairwise._align_pairwise_inputs(features.assign(sample_id=[1, None]), labels, ["perm__example"])
 
 
+def test_pairwise_vocab_excludes_collisions_before_support_filter(tmp_path: Path) -> None:
+    prefix = "synthetic" + ".permission."
+    audit = pd.DataFrame([
+        {"feature_column": "shared", "permission_string": prefix + "Name", "pi_bucket_source": "AOSP", "global_support": 10},
+        {"feature_column": "shared", "permission_string": prefix + "name", "pi_bucket_source": "AOSP", "global_support": 1},
+        {"feature_column": "conflicting", "permission_string": prefix + "Same", "pi_bucket_source": "AOSP", "global_support": 10},
+        {"feature_column": "conflicting", "permission_string": prefix + "Same", "pi_bucket_source": "UNKNOWN", "global_support": 1},
+        {"feature_column": "unique", "permission_string": prefix + "Other", "pi_bucket_source": "AOSP", "global_support": 10},
+    ])
+    path = tmp_path / "audit.csv"
+    audit.to_csv(path, index=False)
+    result = pairwise.load_vocab_table(path, feature_columns=["shared", "unique", "conflicting"], lanes={"AOSP"}, min_global_support=5)
+    assert result["feature_column"].tolist() == ["unique"]
+
+
 def test_classify_pair_reportability() -> None:
     assert (
         classify_pair_reportability(

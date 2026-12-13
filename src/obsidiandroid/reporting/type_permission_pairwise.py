@@ -33,7 +33,7 @@ from obsidiandroid.reporting.type_permission_pattern_report import (
     sha256_file,
 )
 
-PAIRWISE_COMPOSER_VERSION = "1.2.1"
+PAIRWISE_COMPOSER_VERSION = "1.2.2"
 PAIRWISE_SCHEMA_VERSION = "type_permission_pairwise_v3"
 
 # Keep in sync with type_permission_protection.PAIRWISE_PROTECTION_EMPTY_COLUMNS.
@@ -205,7 +205,13 @@ def load_vocab_table(
     retained_only: bool = True,
 ) -> pd.DataFrame:
     """Select governed permission vocabulary for pairwise mining."""
-    audit = pd.read_csv(audit_path)
+    audit = pd.read_csv(audit_path).drop_duplicates()
+    # A shared indicator cannot establish which exact spelling produced it.
+    # Check the complete audit before support or lane filters hide collisions.
+    counts = audit.groupby("feature_column", dropna=False)["feature_column"].transform("size")
+    valid_name = audit["permission_string"].map(lambda value: isinstance(value, str) and bool(value))
+    valid_feature = audit["feature_column"].map(lambda value: isinstance(value, str) and bool(value))
+    audit = audit.loc[counts.eq(1) & valid_name & valid_feature]
     feat = set(feature_columns)
     frame = audit[audit["feature_column"].astype(str).isin(feat)].copy()
     if retained_only and "retained_after_pruning" in frame.columns:
