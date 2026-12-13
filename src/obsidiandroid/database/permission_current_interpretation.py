@@ -51,9 +51,11 @@ def interpret_permission_evidence(
 
     canonical_value = value(identity, "canonical_permission")
     canonical = canonical_value if isinstance(canonical_value, str) else ""
-    exact = bool(canonical and token == canonical)
+    identity_status = _text(value(identity, "identity_status")).upper()
+    known_identity = bool(canonical and identity_status in {"", "ACCEPTED", "RETIRED"})
+    exact = known_identity and token == canonical
     case_only = bool(
-        canonical and not exact and token.isascii() and canonical.isascii()
+        known_identity and not exact and token.isascii() and canonical.isascii()
         and token.lower() == canonical.lower()
     )
     authority = _text(value(identity, "authority_class")).upper()
@@ -66,7 +68,6 @@ def interpret_permission_evidence(
     fact_exact = bool(fact_permission and token == fact_permission)
     fact_lifecycle = _text(value(fact, "lifecycle_status")).lower()
     catalog_lifecycle = _text(value(identity, "lifecycle")).lower()
-    identity_status = _text(value(identity, "identity_status")).upper()
     legacy_lifecycle = _text(value(legacy, "lifecycle_status")).lower()
     catalog_protection = _text(value(identity, "compatibility_protection_expression")) or None
     fact_protection = _text(value(fact, "protection_level")) or None

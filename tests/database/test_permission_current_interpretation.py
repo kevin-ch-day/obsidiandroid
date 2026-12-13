@@ -43,6 +43,19 @@ def test_interpretation_requires_exact_identity_and_fact_evidence() -> None:
     assert not non_ascii_case.platform_authority_accepted
 
 
+def test_unaccepted_identity_cannot_create_platform_authority() -> None:
+    token = "synthetic" + ".permission.Example"
+    for status in ("CANDIDATE", "REJECTED", "UNRECOGNIZED"):
+        result = interpret_permission_evidence(
+            token=token,
+            identity={"canonical_permission": token, "identity_status": status,
+                      "authority_class": "AOSP_PUBLIC",
+                      "compatibility_protection_expression": "dangerous"},
+        )
+        assert not result.platform_authority_accepted
+        assert result.protection_result is None
+
+
 def test_androidx_dynamic_receiver_pattern_is_exact_and_package_scoped() -> None:
     assert is_androidx_dynamic_receiver_permission(
         "com.example.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
