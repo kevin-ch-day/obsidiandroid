@@ -186,15 +186,14 @@ def interpretation_joins(*, key_expr: str, raw_expr: str) -> str:
         aosp_alias="a",
     )
     alias_join = permission_contracts.token_alias_join(raw_expr=raw_expr)
-    identity_expr = permission_contracts.catalog_identity_expr(raw_expr=raw_expr)
-    fact_join = permission_contracts.authority_fact_join(raw_expr=identity_expr)
+    catalog_join = permission_contracts.catalog_identity_join_predicate(raw_expr=raw_expr)
+    fact_join = permission_contracts.authority_fact_join(raw_expr=raw_expr)
     return f"""
         LEFT JOIN android_permission_dict_aosp a
           ON {aosp_join}
         {alias_join}
         LEFT JOIN android_permission_v1_current_permission pi
-          ON pi.canonical_permission = {identity_expr}
-         AND BINARY pi.canonical_permission = BINARY {identity_expr}
+          ON {catalog_join}
         LEFT JOIN android_permission_v1_obsidiandroid_permission piv
           ON piv.canonical_permission = pi.canonical_permission
          AND BINARY piv.canonical_permission = BINARY pi.canonical_permission
@@ -210,13 +209,13 @@ def interpretation_joins(*, key_expr: str, raw_expr: str) -> str:
         LEFT JOIN android_permission_non_permission_fact pnf
           ON pnf.is_active = 1
          AND pi.permission_id IS NULL
-         AND (BINARY pnf.token_value = BINARY {raw_expr}
-              OR pnf.token_value_norm = {key_expr})
+         AND (pnf.token_value_norm = {key_expr} OR pnf.token_value = {raw_expr})
+         AND BINARY pnf.token_value = BINARY {raw_expr}
         LEFT JOIN android_permission_token_anomaly_fact pta
           ON pta.is_active = 1
          AND pi.permission_id IS NULL
-         AND (BINARY pta.token_value = BINARY {raw_expr}
-              OR pta.token_value_norm = {key_expr})
+         AND (pta.token_value_norm = {key_expr} OR pta.token_value = {raw_expr})
+         AND BINARY pta.token_value = BINARY {raw_expr}
     """
 
 
@@ -226,8 +225,8 @@ def interpretation_selects(
     """Return compatible SQL projections whose certainty follows evidence."""
 
     platform = f"pi.authority_class IN ({AOSP_AUTHORITIES_SQL})"
-    identity_expr = permission_contracts.catalog_identity_expr(raw_expr=raw_expr)
-    fact_exact = f"(BINARY paf.permission_string = BINARY {identity_expr})"
+    raw = permission_contracts._sql_expr(raw_expr)
+    fact_exact = f"(BINARY paf.permission_string = BINARY {raw})"
     catalog_historical = (
         f"(pi.lifecycle IN ({HISTORICAL_LIFECYCLES_SQL}) OR pi.identity_status = 'RETIRED')"
     )

@@ -329,13 +329,13 @@ def test_sql_guard_uses_deployed_views_and_withholds_unsafe_scalars() -> None:
     )
     sql = "\n".join([joins, *columns.values()])
     assert "android_permission_v1_current_permission" in sql
-    assert "COALESCE(als.canonical_token, ops.permission_string)" in sql
-    assert "ON pi.canonical_permission = COALESCE(als.canonical_token, ops.permission_string)" in sql
-    assert "AND BINARY pi.canonical_permission = BINARY COALESCE(als.canonical_token, ops.permission_string)" in sql
+    assert "ON pi.canonical_permission = ops.permission_string" in sql
+    assert "AND BINARY pi.canonical_permission = BINARY ops.permission_string" in sql
+    assert "pi.identity_status IN ('ACCEPTED', 'RETIRED')" in sql
     assert "ON piv.canonical_permission = pi.canonical_permission" in sql
     assert "AND BINARY piv.canonical_permission = BINARY pi.canonical_permission" in sql
-    assert "ON paf.permission_string = COALESCE(als.canonical_token, ops.permission_string)" in sql
-    assert "AND BINARY paf.permission_string = BINARY COALESCE(als.canonical_token, ops.permission_string)" in sql
+    assert "ON paf.permission_string = ops.permission_string" in sql
+    assert "AND BINARY paf.permission_string = BINARY ops.permission_string" in sql
     assert "BINARY als.raw_token = BINARY ops.permission_string" in sql
     assert "ON als.raw_token = ops.permission_string" in sql
     assert "BINARY a.constant_value = BINARY ops.permission_string" in sql
@@ -355,9 +355,10 @@ def test_sql_guard_uses_deployed_views_and_withholds_unsafe_scalars() -> None:
     assert "NOT_APPLICABLE" in columns["current_declaration_state"]
     assert "pi.identity_status = 'RETIRED'" in columns["current_declaration_state"]
     assert "pi.lifecycle IN" in columns["current_declaration_state"]
-    assert "BINARY paf.permission_string = BINARY COALESCE(als.canonical_token, ops.permission_string)" in columns["current_authority_scope"]
+    assert "BINARY paf.permission_string = BINARY ops.permission_string" in columns["current_authority_scope"]
     assert "fact_scope IN ('permission_definition','removed_api','provider_permission')" in sql
     assert "BINARY pnf.token_value = BINARY ops.permission_string" in sql
+    assert "AND BINARY pta.token_value = BINARY ops.permission_string" in sql
     assert "AND pi.permission_id IS NULL" in sql
     assert sql.count("pi.permission_id IS NULL") >= 2
     assert "pi.authority_class = 'OEM_OR_VENDOR'" in columns["current_authority_scope"]
