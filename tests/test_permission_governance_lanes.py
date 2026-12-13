@@ -19,8 +19,20 @@ from obsidiandroid.reporting.permission_governance_lanes import (
     classify_protection_lane,
     lane_pair_class,
     ordered_lane_pair,
+    permission_lane_lookup,
     reconcile_lane_token_counts,
 )
+
+
+def test_pooled_lane_disagreement_is_unknown_in_any_order() -> None:
+    audit = pd.DataFrame([
+        {"permission_string": "Example.Name", "pi_bucket_source": "AOSP", "dangerous_bucket": "normal"},
+        {"permission_string": "example.name", "pi_bucket_source": "AOSP", "dangerous_bucket": "dangerous"},
+        {"permission_string": "other", "pi_bucket_source": "AOSP", "dangerous_bucket": "normal"},
+    ])
+    expected = {"example.name": LANE_UNKNOWN_UNRESOLVED, "other": LANE_AOSP_NORMAL}
+    assert permission_lane_lookup(audit) == expected
+    assert permission_lane_lookup(audit.iloc[::-1]) == expected
 
 
 def test_every_canonical_lane_including_signature_and_split_oem_google() -> None:
