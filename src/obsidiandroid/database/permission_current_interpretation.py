@@ -117,8 +117,16 @@ def interpret_permission_evidence(
         )
 
     recognition = "CASE_ONLY_CANONICAL_CANDIDATE" if case_only else "UNRESOLVED_IDENTIFIER"
-    non_permission_class = _text(value(non_permission, "token_class"))
-    anomaly_class = _text(value(anomaly, "anomaly_class"))
+    non_permission_class = (
+        _text(value(non_permission, "token_class"))
+        if value(non_permission, "token_value") in (None, token)
+        else ""
+    )
+    anomaly_class = (
+        _text(value(anomaly, "anomaly_class"))
+        if value(anomaly, "token_value") in (None, token)
+        else ""
+    )
     anomaly_blocks = bool(
         anomaly_class
         and not (
@@ -147,7 +155,9 @@ def interpret_permission_evidence(
         and fact_source.startswith("aosp_")
     )):
         scope, kind = "HISTORICAL_PLATFORM", "PERMISSION"
-    elif fact_exact and fact_scope == "provider_permission" and fact_source.startswith("aosp_"):
+    elif fact_exact and fact_scope == "provider_permission" and fact_source in {
+        "aosp_package_manifest", "aosp_framework_manifest"
+    }:
         scope, kind = "AOSP_PROVIDER_ACL", "PROVIDER_PERMISSION"
     elif fact_exact and fact_scope == "permission_definition" and fact_source == "aosp_package_manifest":
         scope, kind = "AOSP_PACKAGE_DEFINED", "PERMISSION"

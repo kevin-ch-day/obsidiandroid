@@ -88,9 +88,25 @@ def test_source_fact_protection_requires_one_valid_base() -> None:
         result = interpret_permission_evidence(
             token=token,
             fact={"permission_string": token, "fact_scope": "provider_permission",
-                  "authority_source_type": "aosp_framework", "protection_level": expression},
+                  "authority_source_type": "aosp_framework_manifest", "protection_level": expression},
         )
         assert result.protection_result == expected
+
+
+def test_unrecognized_source_and_other_token_hints_do_not_set_authority() -> None:
+    token = "synthetic" + ".permission.Example"
+    fact = {"permission_string": token, "fact_scope": "provider_permission",
+            "authority_source_type": "aosp_unverified", "protection_level": "dangerous"}
+    result = interpret_permission_evidence(token=token, fact=fact)
+    assert result.authority_scope == "UNKNOWN"
+    assert result.protection_result is None
+
+    fact["authority_source_type"] = "aosp_framework_manifest"
+    other = {"token_value": token + ".Other", "token_class": "intent_action"}
+    anomaly = {"token_value": token + ".Other", "anomaly_class": "typo_variant"}
+    result = interpret_permission_evidence(token=token, fact=fact, non_permission=other, anomaly=anomaly)
+    assert result.authority_scope == "AOSP_PROVIDER_ACL"
+    assert result.protection_result == "dangerous"
 
 
 def test_androidx_dynamic_receiver_pattern_is_exact_and_package_scoped() -> None:
