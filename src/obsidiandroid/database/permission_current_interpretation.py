@@ -79,6 +79,8 @@ def interpret_permission_evidence(
         platform = authority in {
             "AOSP_PUBLIC", "AOSP_HIDDEN", "AOSP_INTERNAL", "AOSP_MODULE"
         }
+        selected = value(identity, "has_selected_declaration")
+        no_selected_declaration = selected == 0
         return CurrentPermissionInterpretation(
             "EXACT_ACCEPTED_CANONICAL" if exact else "CASE_ONLY_CANONICAL_CANDIDATE",
             "HISTORICAL_PLATFORM"
@@ -91,9 +93,9 @@ def interpret_permission_evidence(
             if authority == "APPLICATION_DEFINED"
             else "UNKNOWN",
             "PERMISSION",
-            "NOT_APPLICABLE" if catalog_historical else "MULTIPLE_FEATURE_DEPENDENT_ALTERNATIVES" if conflicts else "CONDITIONED" if feature else "UNCONDITIONAL",
+            "NOT_APPLICABLE" if catalog_historical else "MULTIPLE_FEATURE_DEPENDENT_ALTERNATIVES" if conflicts else "NO_SELECTED_DECLARATION" if no_selected_declaration else "CONDITIONED" if feature else "UNCONDITIONAL",
             "ACCEPTED_CANONICAL",
-            None if conflicts or catalog_historical or feature else catalog_protection,
+            None if conflicts or catalog_historical or no_selected_declaration or feature else catalog_protection,
             feature,
             platform,
         )
@@ -253,6 +255,7 @@ def interpretation_selects(
     declaration = f"""CASE
         WHEN pi.permission_id IS NOT NULL AND {catalog_historical} THEN 'NOT_APPLICABLE'
         WHEN pi.permission_id IS NOT NULL AND COALESCE(pic.unresolved_conflict_count,0) > 0 THEN 'MULTIPLE_FEATURE_DEPENDENT_ALTERNATIVES'
+        WHEN pi.permission_id IS NOT NULL AND pi.declaration_revision_id IS NULL THEN 'NO_SELECTED_DECLARATION'
         WHEN pi.permission_id IS NOT NULL AND pi.feature_dependency IS NOT NULL THEN 'CONDITIONED'
         WHEN pi.permission_id IS NOT NULL THEN 'UNCONDITIONAL'
         WHEN {invalid} THEN 'NOT_APPLICABLE'
@@ -266,11 +269,12 @@ def interpretation_selects(
         WHEN {provisional} THEN 'PROVISIONAL_SEED_ONLY'
         ELSE 'INSUFFICIENT' END"""
     safe_protection = f"""CASE
-        WHEN pi.permission_id IS NOT NULL AND {platform}
+        WHEN pi.declaration_revision_id IS NOT NULL AND {platform}
          AND COALESCE(pic.unresolved_conflict_count,0) = 0
          AND pi.feature_dependency IS NULL AND NOT {catalog_historical}
         THEN piv.compatibility_protection_expression
-        WHEN paf.authority_fact_id IS NOT NULL AND ({provider} OR {package} OR {third_party})
+        WHEN pi.permission_id IS NULL AND NOT COALESCE({invalid},0)
+         AND paf.authority_fact_id IS NOT NULL AND ({provider} OR {package} OR {third_party})
          AND NOT {historical_fact}
          AND LOWER(COALESCE(paf.protection_level,''))
              REGEXP '^(normal|dangerous|signature)(\\|[a-z0-9_]+)*$'

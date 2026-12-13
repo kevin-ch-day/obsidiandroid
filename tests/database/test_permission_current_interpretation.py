@@ -56,6 +56,25 @@ def test_unaccepted_identity_cannot_create_platform_authority() -> None:
         assert result.protection_result is None
 
 
+def test_no_selected_declaration_withholds_protection() -> None:
+    token = "synthetic" + ".permission.Example"
+    result = interpret_permission_evidence(
+        token=token,
+        identity={"canonical_permission": token, "authority_class": "AOSP_PUBLIC",
+                  "has_selected_declaration": 0,
+                  "compatibility_protection_expression": "dangerous"},
+    )
+    assert result.platform_authority_accepted
+    assert result.declaration_state == "NO_SELECTED_DECLARATION"
+    assert result.protection_result is None
+
+    columns = interpretation_selects(historical_source_expr="NULL", raw_expr="o.permission_string")
+    assert "pi.declaration_revision_id IS NULL THEN 'NO_SELECTED_DECLARATION'" in columns["current_declaration_state"]
+    assert "WHEN pi.declaration_revision_id IS NOT NULL" in columns["safe_protection_expression"]
+    assert "WHEN pi.permission_id IS NULL" in columns["safe_protection_expression"]
+    assert "NOT COALESCE(" in columns["safe_protection_expression"]
+
+
 def test_androidx_dynamic_receiver_pattern_is_exact_and_package_scoped() -> None:
     assert is_androidx_dynamic_receiver_permission(
         "com.example.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
