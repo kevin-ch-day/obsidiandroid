@@ -7,13 +7,33 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pytest
 
+import obsidiandroid.reporting.type_permission_pairwise as pairwise
 from obsidiandroid.reporting.type_permission_pairwise import (
     PAIRWISE_COMPOSER_VERSION,
     classify_pair_reportability,
     compose_type_permission_pairwise_report,
     compute_type_pairwise_table,
 )
+
+
+def test_pairwise_inputs_require_matching_unique_samples_and_binary_values() -> None:
+    features = pd.DataFrame({"sample_id": [1, 2], "perm__example": [1, 0]})
+    labels = pd.DataFrame({"sample_id": [2, 1], "type_slug": ["b", "a"]})
+    aligned, matrix = pairwise._align_pairwise_inputs(features, labels, ["perm__example"])
+    assert list(aligned["type_slug"]) == ["a", "b"]
+    assert matrix.tolist() == [[1.0], [0.0]]
+    with pytest.raises(ValueError, match="membership"):
+        pairwise._align_pairwise_inputs(features, labels.iloc[:1], ["perm__example"])
+    with pytest.raises(ValueError, match="one-to-one"):
+        pairwise._align_pairwise_inputs(features, pd.concat([labels, labels.iloc[:1]]), ["perm__example"])
+    with pytest.raises(ValueError, match="binary"):
+        pairwise._align_pairwise_inputs(features.assign(perm__example=[1, np.nan]), labels, ["perm__example"])
+    with pytest.raises(ValueError, match="binary"):
+        pairwise._align_pairwise_inputs(features.assign(perm__example=[1, 2]), labels, ["perm__example"])
+    with pytest.raises(ValueError, match="missing sample identity"):
+        pairwise._align_pairwise_inputs(features.assign(sample_id=[1, None]), labels, ["perm__example"])
 
 
 def test_classify_pair_reportability() -> None:
