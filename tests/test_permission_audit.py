@@ -7,6 +7,14 @@ import pandas as pd
 from obsidiandroid.diagnostics.research_validity import permission_audit as pa
 
 
+def test_audit_tracks_reserved_token_feature_column(monkeypatch):
+    rows = pd.DataFrame({"sample_id": [1], "permission_string": ["total-count"],
+                         "permission_source": ["UNKNOWN"], "protection_level": ["UNKNOWN"]})
+    monkeypatch.setattr(pa, "_fetch_permission_rows", lambda _: rows)
+    audit = pa.build_permission_feature_audit_rows(pd.DataFrame({"sample_id": [1]}), min_support_cfg=1)
+    assert audit[0]["feature_column"] == "perm__token__total_count"
+
+
 def test_classify_perm_row_uses_live_app_defined_label() -> None:
     tier, src = pa._classify_perm_row("APP_DEFINED", "UNKNOWN")  # pylint: disable=protected-access
     assert tier == "app_defined"
