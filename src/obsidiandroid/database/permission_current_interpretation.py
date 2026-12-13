@@ -10,6 +10,9 @@ from . import permission_contracts
 
 AOSP_AUTHORITIES_SQL = "'AOSP_PUBLIC','AOSP_HIDDEN','AOSP_INTERNAL','AOSP_MODULE'"
 HISTORICAL_LIFECYCLES_SQL = "'historical','legacy_removed','removed'"
+SOURCE_FACT_PROTECTION_SQL = """LOWER(COALESCE(paf.protection_level,''))
+    REGEXP '^(normal|dangerous|signature|signatureorsystem)([|][a-z0-9_]+)*$'
+    AND LOWER(paf.protection_level) NOT REGEXP '[|](normal|dangerous|signature|signatureorsystem)([|]|$)'"""
 ANDROIDX_DYNAMIC_RECEIVER_PERMISSION_RE = re.compile(
     r"[a-z0-9_]+(?:\.[a-z0-9_]+)+\.dynamic_receiver_not_exported_permission",
     re.IGNORECASE,
@@ -35,6 +38,19 @@ def is_androidx_dynamic_receiver_permission(token: object) -> bool:
 
 def _text(value: object) -> str:
     return str(value or "").strip()
+
+
+def _source_fact_protection(value: object) -> str | None:
+    expression = value if isinstance(value, str) else ""
+    pieces = expression.lower().split("|")
+    bases = {"normal", "dangerous", "signature", "signatureorsystem"}
+    if (
+        not pieces
+        or pieces[0] not in bases
+        or any(piece in bases or not re.fullmatch(r"[a-z0-9_]+", piece) for piece in pieces[1:])
+    ):
+        return None
+    return expression
 
 
 def interpret_permission_evidence(
@@ -70,7 +86,7 @@ def interpret_permission_evidence(
     catalog_lifecycle = _text(value(identity, "lifecycle")).lower()
     legacy_lifecycle = _text(value(legacy, "lifecycle_status")).lower()
     catalog_protection = _text(value(identity, "compatibility_protection_expression")) or None
-    fact_protection = _text(value(fact, "protection_level")) or None
+    fact_protection = _source_fact_protection(value(fact, "protection_level"))
     catalog_historical = catalog_lifecycle in {
         "historical", "legacy_removed", "removed",
     } or identity_status == "RETIRED"
@@ -276,8 +292,7 @@ def interpretation_selects(
         WHEN pi.permission_id IS NULL AND NOT COALESCE({invalid},0)
          AND paf.authority_fact_id IS NOT NULL AND ({provider} OR {package} OR {third_party})
          AND NOT {historical_fact}
-         AND LOWER(COALESCE(paf.protection_level,''))
-             REGEXP '^(normal|dangerous|signature)(\\|[a-z0-9_]+)*$'
+         AND ({SOURCE_FACT_PROTECTION_SQL})
         THEN paf.protection_level
         ELSE NULL END"""
     source = f"""CASE

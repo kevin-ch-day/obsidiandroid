@@ -73,6 +73,24 @@ def test_no_selected_declaration_withholds_protection() -> None:
     assert "WHEN pi.declaration_revision_id IS NOT NULL" in columns["safe_protection_expression"]
     assert "WHEN pi.permission_id IS NULL" in columns["safe_protection_expression"]
     assert "NOT COALESCE(" in columns["safe_protection_expression"]
+    assert "([|][a-z0-9_]+)*$" in columns["safe_protection_expression"]
+    assert "NOT REGEXP '[|](normal|dangerous|signature|signatureorsystem)([|]|$)'" in columns["safe_protection_expression"]
+
+
+def test_source_fact_protection_requires_one_valid_base() -> None:
+    token = "synthetic" + ".permission.Example"
+    for expression, expected in (
+        ("signatureBogus", None),
+        ("dangerous|normal", None),
+        ("signatureOrSystem", "signatureOrSystem"),
+        ("dangerous|privileged", "dangerous|privileged"),
+    ):
+        result = interpret_permission_evidence(
+            token=token,
+            fact={"permission_string": token, "fact_scope": "provider_permission",
+                  "authority_source_type": "aosp_framework", "protection_level": expression},
+        )
+        assert result.protection_result == expected
 
 
 def test_androidx_dynamic_receiver_pattern_is_exact_and_package_scoped() -> None:
