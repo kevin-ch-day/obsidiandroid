@@ -93,7 +93,7 @@ def interpret_permission_evidence(
             "PERMISSION",
             "NOT_APPLICABLE" if catalog_historical else "MULTIPLE_FEATURE_DEPENDENT_ALTERNATIVES" if conflicts else "CONDITIONED" if feature else "UNCONDITIONAL",
             "ACCEPTED_CANONICAL",
-            None if conflicts or catalog_historical else catalog_protection,
+            None if conflicts or catalog_historical or feature else catalog_protection,
             feature,
             platform,
         )

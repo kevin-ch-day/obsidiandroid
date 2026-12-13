@@ -94,6 +94,7 @@ def test_current_interpretation_preserves_condition_and_withholds_conflict() -> 
     )
     assert conditioned.declaration_state == "CONDITIONED"
     assert conditioned.feature_dependency == "screen.recording.flag"
+    assert conditioned.protection_result is None
     assert conflict.identifier_recognition == "EXACT_ACCEPTED_CANONICAL"
     assert conflict.protection_result is None
 
