@@ -73,7 +73,7 @@ def build_consensus_correlation_report(
     merged = sample_metrics_df.merge(consensus_keep, on="sample_id", how="inner")
     if merged.empty:
         out = pd.DataFrame([
-            {"run_id": run_id, "metric_x": "consensus_score_all_vendors", "metric_y": "permission_entropy", "spearman_rho": 0.0, "p_value": np.nan, "ci_low": np.nan, "ci_high": np.nan, "n_samples": 0}
+            {"run_id": run_id, "metric_x": "consensus_score_all_vendors", "metric_y": "permission_entropy", "spearman_rho": np.nan, "p_value": np.nan, "ci_low": np.nan, "ci_high": np.nan, "n_samples": 0}
         ])
         return out, "No valid samples after consensus vendor-count filtering; association analysis not computed.\n"
     rows: list[dict[str, Any]] = []

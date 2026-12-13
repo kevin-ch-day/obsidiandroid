@@ -2970,3 +2970,16 @@ def test_resolve_bundle_artifact_path_prefers_behavior_safe_replacement(tmp_path
 
     assert direct == mixed_path.resolve()
     assert preferred == safe_path.resolve()
+
+
+def test_consensus_correlation_is_unavailable_with_no_eligible_samples():
+    metrics = pd.DataFrame({"sample_id": [1], "permission_entropy": [0.5]})
+    consensus = pd.DataFrame(
+        {"sample_id": [1], "vendor_count": [0], "consensus_score_all_vendors": [0.5]}
+    )
+    report, _ = stats.build_consensus_correlation_report(
+        pd.DataFrame(), pd.DataFrame(), consensus, "run",
+        sample_metrics_df=metrics, spearman_with_bootstrap_ci=lambda *_: pytest.fail("no cohort"),
+    )
+    assert report.loc[0, "n_samples"] == 0
+    assert pd.isna(report.loc[0, "spearman_rho"])
