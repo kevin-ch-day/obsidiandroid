@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import re
-from typing import Any, Mapping
+from collections.abc import Mapping
+from dataclasses import dataclass
 
 from . import permission_contracts
-
 
 AOSP_AUTHORITIES_SQL = "'AOSP_PUBLIC','AOSP_HIDDEN','AOSP_INTERNAL','AOSP_MODULE'"
 HISTORICAL_LIFECYCLES_SQL = "'historical','legacy_removed','removed'"
@@ -50,29 +49,32 @@ def interpret_permission_evidence(
             return source.get(name)
         return getattr(source, name, None)
 
-    canonical = _text(value(identity, "canonical_permission"))
+    canonical_value = value(identity, "canonical_permission")
+    canonical = canonical_value if isinstance(canonical_value, str) else ""
     exact = bool(canonical and token == canonical)
-    case_only = bool(canonical and not exact and token.lower() == canonical.lower())
+    case_only = bool(
+        canonical and not exact and token.isascii() and canonical.isascii()
+        and token.lower() == canonical.lower()
+    )
     authority = _text(value(identity, "authority_class")).upper()
     feature = _text(value(identity, "feature_dependency")) or None
     conflicts = int(value(identity, "unresolved_conflict_count") or 0)
     fact_scope = _text(value(fact, "fact_scope")).lower()
     fact_source = _text(value(fact, "authority_source_type")).lower()
-    fact_permission = _text(value(fact, "permission_string"))
+    fact_value = value(fact, "permission_string")
+    fact_permission = fact_value if isinstance(fact_value, str) else ""
     fact_exact = bool(fact_permission and token == fact_permission)
     fact_lifecycle = _text(value(fact, "lifecycle_status")).lower()
     catalog_lifecycle = _text(value(identity, "lifecycle")).lower()
     identity_status = _text(value(identity, "identity_status")).upper()
     legacy_lifecycle = _text(value(legacy, "lifecycle_status")).lower()
-    protection = _text(
-        value(identity, "compatibility_protection_expression")
-        or value(fact, "protection_level")
-    ) or None
+    catalog_protection = _text(value(identity, "compatibility_protection_expression")) or None
+    fact_protection = _text(value(fact, "protection_level")) or None
     catalog_historical = catalog_lifecycle in {
         "historical", "legacy_removed", "removed",
     } or identity_status == "RETIRED"
 
-    if canonical:
+    if exact:
         platform = authority in {
             "AOSP_PUBLIC", "AOSP_HIDDEN", "AOSP_INTERNAL", "AOSP_MODULE"
         }
@@ -90,7 +92,7 @@ def interpret_permission_evidence(
             "PERMISSION",
             "NOT_APPLICABLE" if catalog_historical else "MULTIPLE_FEATURE_DEPENDENT_ALTERNATIVES" if conflicts else "CONDITIONED" if feature else "UNCONDITIONAL",
             "ACCEPTED_CANONICAL",
-            None if conflicts or catalog_historical else protection,
+            None if conflicts or catalog_historical else catalog_protection,
             feature,
             platform,
         )
@@ -141,7 +143,7 @@ def interpret_permission_evidence(
             recognition if case_only else "NONCANONICAL_KNOWN_IDENTIFIER",
             scope, kind, "NOT_APPLICABLE" if scope == "HISTORICAL_PLATFORM" else "UNCONDITIONAL",
             "SOURCE_BACKED_DEFINITION",
-            None if scope == "HISTORICAL_PLATFORM" else protection,
+            None if scope == "HISTORICAL_PLATFORM" else fact_protection,
             None,
             False,
         )

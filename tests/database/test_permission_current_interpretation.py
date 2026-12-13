@@ -8,6 +8,41 @@ from obsidiandroid.database.permission_current_interpretation import (
 )
 
 
+def test_interpretation_requires_exact_identity_and_fact_evidence() -> None:
+    token = "synthetic" + ".permission.Example"
+    for supplied in (" " + token, token + " ", token + ".Other"):
+        result = interpret_permission_evidence(
+            token=token,
+            identity={"canonical_permission": supplied, "authority_class": "AOSP_PUBLIC",
+                      "compatibility_protection_expression": "dangerous"},
+        )
+        assert not result.platform_authority_accepted
+        assert result.protection_result is None
+
+    mismatched_fact = interpret_permission_evidence(
+        token=token,
+        fact={"permission_string": token + " ", "fact_scope": "provider_permission",
+              "authority_source_type": "aosp_framework", "protection_level": "dangerous"},
+    )
+    assert mismatched_fact.authority_scope != "AOSP_PROVIDER_ACL"
+    assert mismatched_fact.protection_result is None
+
+    unrelated_fact = interpret_permission_evidence(
+        token=token,
+        identity={"canonical_permission": token, "authority_class": "AOSP_PUBLIC"},
+        fact={"permission_string": token + ".Other", "protection_level": "dangerous"},
+    )
+    assert unrelated_fact.platform_authority_accepted
+    assert unrelated_fact.protection_result is None
+
+    non_ascii_case = interpret_permission_evidence(
+        token="synthetic.permission.Key",
+        identity={"canonical_permission": "synthetic.permission.key", "authority_class": "AOSP_PUBLIC"},
+    )
+    assert non_ascii_case.identifier_recognition != "CASE_ONLY_CANONICAL_CANDIDATE"
+    assert not non_ascii_case.platform_authority_accepted
+
+
 def test_androidx_dynamic_receiver_pattern_is_exact_and_package_scoped() -> None:
     assert is_androidx_dynamic_receiver_permission(
         "com.example.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
@@ -179,7 +214,7 @@ def test_exact_catalog_identity_rejects_nonexact_historical_fact() -> None:
     assert exact.protection_result == "dangerous"
 
 
-def test_case_only_catalog_identity_wins_over_lowercase_anomaly() -> None:
+def test_case_only_catalog_identity_is_diagnostic_with_anomaly() -> None:
     decision = interpret_permission_evidence(
         token="android.permission.internet",
         identity={
@@ -193,10 +228,10 @@ def test_case_only_catalog_identity_wins_over_lowercase_anomaly() -> None:
         },
     )
     assert decision.identifier_recognition == "CASE_ONLY_CANONICAL_CANDIDATE"
-    assert decision.authority_scope == "AOSP_PLATFORM"
-    assert decision.evidence_state == "ACCEPTED_CANONICAL"
-    assert decision.protection_result == "normal"
-    assert decision.platform_authority_accepted is True
+    assert decision.authority_scope == "UNKNOWN"
+    assert decision.evidence_state == "SOURCE_BACKED_IDENTIFIER_KIND"
+    assert decision.protection_result is None
+    assert decision.platform_authority_accepted is False
 
 
 def test_catalog_historical_and_fact_only_historical_stay_split() -> None:
