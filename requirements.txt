@@ -1,5 +1,5 @@
 pandas
-numpy==2.4.6
+numpy==2.5.5
 scikit-learn==1.9.1
 xgboost
 matplotlib
