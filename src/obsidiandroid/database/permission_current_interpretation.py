@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import re
-from typing import Any, Mapping
+from collections.abc import Mapping
+from dataclasses import dataclass
 
 from . import permission_contracts
 
-
 AOSP_AUTHORITIES_SQL = "'AOSP_PUBLIC','AOSP_HIDDEN','AOSP_INTERNAL','AOSP_MODULE'"
 HISTORICAL_LIFECYCLES_SQL = "'historical','legacy_removed','removed'"
+SOURCE_FACT_PROTECTION_SQL = """LOWER(COALESCE(paf.protection_level,''))
+    REGEXP '^(normal|dangerous|signature|signatureorsystem)([|][a-z0-9_]+)*$'
+    AND LOWER(paf.protection_level) NOT REGEXP '[|](normal|dangerous|signature|signatureorsystem)([|]|$)'"""
 ANDROIDX_DYNAMIC_RECEIVER_PERMISSION_RE = re.compile(
     r"[a-z0-9_]+(?:\.[a-z0-9_]+)+\.dynamic_receiver_not_exported_permission",
     re.IGNORECASE,
@@ -38,6 +40,19 @@ def _text(value: object) -> str:
     return str(value or "").strip()
 
 
+def _source_fact_protection(value: object) -> str | None:
+    expression = value if isinstance(value, str) else ""
+    pieces = expression.lower().split("|")
+    bases = {"normal", "dangerous", "signature", "signatureorsystem"}
+    if (
+        not pieces
+        or pieces[0] not in bases
+        or any(piece in bases or not re.fullmatch(r"[a-z0-9_]+", piece) for piece in pieces[1:])
+    ):
+        return None
+    return expression
+
+
 def interpret_permission_evidence(
     *, token: str, identity: object | None = None, legacy: object | None = None,
     fact: object | None = None, non_permission: object | None = None,
@@ -50,32 +65,38 @@ def interpret_permission_evidence(
             return source.get(name)
         return getattr(source, name, None)
 
-    canonical = _text(value(identity, "canonical_permission"))
-    exact = bool(canonical and token == canonical)
-    case_only = bool(canonical and not exact and token.lower() == canonical.lower())
+    canonical_value = value(identity, "canonical_permission")
+    canonical = canonical_value if isinstance(canonical_value, str) else ""
+    identity_status = _text(value(identity, "identity_status")).upper()
+    known_identity = bool(canonical and identity_status in {"", "ACCEPTED", "RETIRED"})
+    exact = known_identity and token == canonical
+    case_only = bool(
+        known_identity and not exact and token.isascii() and canonical.isascii()
+        and token.lower() == canonical.lower()
+    )
     authority = _text(value(identity, "authority_class")).upper()
     feature = _text(value(identity, "feature_dependency")) or None
     conflicts = int(value(identity, "unresolved_conflict_count") or 0)
     fact_scope = _text(value(fact, "fact_scope")).lower()
     fact_source = _text(value(fact, "authority_source_type")).lower()
-    fact_permission = _text(value(fact, "permission_string"))
+    fact_value = value(fact, "permission_string")
+    fact_permission = fact_value if isinstance(fact_value, str) else ""
     fact_exact = bool(fact_permission and token == fact_permission)
     fact_lifecycle = _text(value(fact, "lifecycle_status")).lower()
     catalog_lifecycle = _text(value(identity, "lifecycle")).lower()
-    identity_status = _text(value(identity, "identity_status")).upper()
     legacy_lifecycle = _text(value(legacy, "lifecycle_status")).lower()
-    protection = _text(
-        value(identity, "compatibility_protection_expression")
-        or value(fact, "protection_level")
-    ) or None
+    catalog_protection = _text(value(identity, "compatibility_protection_expression")) or None
+    fact_protection = _source_fact_protection(value(fact, "protection_level"))
     catalog_historical = catalog_lifecycle in {
         "historical", "legacy_removed", "removed",
     } or identity_status == "RETIRED"
 
-    if canonical:
+    if exact:
         platform = authority in {
             "AOSP_PUBLIC", "AOSP_HIDDEN", "AOSP_INTERNAL", "AOSP_MODULE"
         }
+        selected = value(identity, "has_selected_declaration")
+        no_selected_declaration = selected == 0
         return CurrentPermissionInterpretation(
             "EXACT_ACCEPTED_CANONICAL" if exact else "CASE_ONLY_CANONICAL_CANDIDATE",
             "HISTORICAL_PLATFORM"
@@ -88,16 +109,24 @@ def interpret_permission_evidence(
             if authority == "APPLICATION_DEFINED"
             else "UNKNOWN",
             "PERMISSION",
-            "NOT_APPLICABLE" if catalog_historical else "MULTIPLE_FEATURE_DEPENDENT_ALTERNATIVES" if conflicts else "CONDITIONED" if feature else "UNCONDITIONAL",
+            "NOT_APPLICABLE" if catalog_historical else "MULTIPLE_FEATURE_DEPENDENT_ALTERNATIVES" if conflicts else "NO_SELECTED_DECLARATION" if no_selected_declaration else "CONDITIONED" if feature else "UNCONDITIONAL",
             "ACCEPTED_CANONICAL",
-            None if conflicts or catalog_historical else protection,
+            None if conflicts or catalog_historical or no_selected_declaration or feature else catalog_protection,
             feature,
             platform,
         )
 
     recognition = "CASE_ONLY_CANONICAL_CANDIDATE" if case_only else "UNRESOLVED_IDENTIFIER"
-    non_permission_class = _text(value(non_permission, "token_class"))
-    anomaly_class = _text(value(anomaly, "anomaly_class"))
+    non_permission_class = (
+        _text(value(non_permission, "token_class"))
+        if value(non_permission, "token_value") in (None, token)
+        else ""
+    )
+    anomaly_class = (
+        _text(value(anomaly, "anomaly_class"))
+        if value(anomaly, "token_value") in (None, token)
+        else ""
+    )
     anomaly_blocks = bool(
         anomaly_class
         and not (
@@ -126,7 +155,9 @@ def interpret_permission_evidence(
         and fact_source.startswith("aosp_")
     )):
         scope, kind = "HISTORICAL_PLATFORM", "PERMISSION"
-    elif fact_exact and fact_scope == "provider_permission" and fact_source.startswith("aosp_"):
+    elif fact_exact and fact_scope == "provider_permission" and fact_source in {
+        "aosp_package_manifest", "aosp_framework_manifest"
+    }:
         scope, kind = "AOSP_PROVIDER_ACL", "PROVIDER_PERMISSION"
     elif fact_exact and fact_scope == "permission_definition" and fact_source == "aosp_package_manifest":
         scope, kind = "AOSP_PACKAGE_DEFINED", "PERMISSION"
@@ -141,7 +172,7 @@ def interpret_permission_evidence(
             recognition if case_only else "NONCANONICAL_KNOWN_IDENTIFIER",
             scope, kind, "NOT_APPLICABLE" if scope == "HISTORICAL_PLATFORM" else "UNCONDITIONAL",
             "SOURCE_BACKED_DEFINITION",
-            None if scope == "HISTORICAL_PLATFORM" else protection,
+            None if scope == "HISTORICAL_PLATFORM" else fact_protection,
             None,
             False,
         )
@@ -165,15 +196,14 @@ def interpretation_joins(*, key_expr: str, raw_expr: str) -> str:
         aosp_alias="a",
     )
     alias_join = permission_contracts.token_alias_join(raw_expr=raw_expr)
-    identity_expr = permission_contracts.catalog_identity_expr(raw_expr=raw_expr)
-    fact_join = permission_contracts.authority_fact_join(raw_expr=identity_expr)
+    catalog_join = permission_contracts.catalog_identity_join_predicate(raw_expr=raw_expr)
+    fact_join = permission_contracts.authority_fact_join(raw_expr=raw_expr)
     return f"""
         LEFT JOIN android_permission_dict_aosp a
           ON {aosp_join}
         {alias_join}
         LEFT JOIN android_permission_v1_current_permission pi
-          ON pi.canonical_permission = {identity_expr}
-         AND BINARY pi.canonical_permission = BINARY {identity_expr}
+          ON {catalog_join}
         LEFT JOIN android_permission_v1_obsidiandroid_permission piv
           ON piv.canonical_permission = pi.canonical_permission
          AND BINARY piv.canonical_permission = BINARY pi.canonical_permission
@@ -189,13 +219,13 @@ def interpretation_joins(*, key_expr: str, raw_expr: str) -> str:
         LEFT JOIN android_permission_non_permission_fact pnf
           ON pnf.is_active = 1
          AND pi.permission_id IS NULL
-         AND (BINARY pnf.token_value = BINARY {raw_expr}
-              OR pnf.token_value_norm = {key_expr})
+         AND (pnf.token_value_norm = {key_expr} OR pnf.token_value = {raw_expr})
+         AND BINARY pnf.token_value = BINARY {raw_expr}
         LEFT JOIN android_permission_token_anomaly_fact pta
           ON pta.is_active = 1
          AND pi.permission_id IS NULL
-         AND (BINARY pta.token_value = BINARY {raw_expr}
-              OR pta.token_value_norm = {key_expr})
+         AND (pta.token_value_norm = {key_expr} OR pta.token_value = {raw_expr})
+         AND BINARY pta.token_value = BINARY {raw_expr}
     """
 
 
@@ -205,8 +235,8 @@ def interpretation_selects(
     """Return compatible SQL projections whose certainty follows evidence."""
 
     platform = f"pi.authority_class IN ({AOSP_AUTHORITIES_SQL})"
-    identity_expr = permission_contracts.catalog_identity_expr(raw_expr=raw_expr)
-    fact_exact = f"(BINARY paf.permission_string = BINARY {identity_expr})"
+    raw = permission_contracts._sql_expr(raw_expr)
+    fact_exact = f"(BINARY paf.permission_string = BINARY {raw})"
     catalog_historical = (
         f"(pi.lifecycle IN ({HISTORICAL_LIFECYCLES_SQL}) OR pi.identity_status = 'RETIRED')"
     )
@@ -250,6 +280,7 @@ def interpretation_selects(
     declaration = f"""CASE
         WHEN pi.permission_id IS NOT NULL AND {catalog_historical} THEN 'NOT_APPLICABLE'
         WHEN pi.permission_id IS NOT NULL AND COALESCE(pic.unresolved_conflict_count,0) > 0 THEN 'MULTIPLE_FEATURE_DEPENDENT_ALTERNATIVES'
+        WHEN pi.permission_id IS NOT NULL AND pi.declaration_revision_id IS NULL THEN 'NO_SELECTED_DECLARATION'
         WHEN pi.permission_id IS NOT NULL AND pi.feature_dependency IS NOT NULL THEN 'CONDITIONED'
         WHEN pi.permission_id IS NOT NULL THEN 'UNCONDITIONAL'
         WHEN {invalid} THEN 'NOT_APPLICABLE'
@@ -263,14 +294,14 @@ def interpretation_selects(
         WHEN {provisional} THEN 'PROVISIONAL_SEED_ONLY'
         ELSE 'INSUFFICIENT' END"""
     safe_protection = f"""CASE
-        WHEN pi.permission_id IS NOT NULL AND {platform}
+        WHEN pi.declaration_revision_id IS NOT NULL AND {platform}
          AND COALESCE(pic.unresolved_conflict_count,0) = 0
          AND pi.feature_dependency IS NULL AND NOT {catalog_historical}
         THEN piv.compatibility_protection_expression
-        WHEN paf.authority_fact_id IS NOT NULL AND ({provider} OR {package} OR {third_party})
+        WHEN pi.permission_id IS NULL AND NOT COALESCE({invalid},0)
+         AND paf.authority_fact_id IS NOT NULL AND ({provider} OR {package} OR {third_party})
          AND NOT {historical_fact}
-         AND LOWER(COALESCE(paf.protection_level,''))
-             REGEXP '^(normal|dangerous|signature)(\\|[a-z0-9_]+)*$'
+         AND ({SOURCE_FACT_PROTECTION_SQL})
         THEN paf.protection_level
         ELSE NULL END"""
     source = f"""CASE

@@ -73,7 +73,7 @@ def build_consensus_correlation_report(
     merged = sample_metrics_df.merge(consensus_keep, on="sample_id", how="inner")
     if merged.empty:
         out = pd.DataFrame([
-            {"run_id": run_id, "metric_x": "consensus_score_all_vendors", "metric_y": "permission_entropy", "spearman_rho": 0.0, "p_value": np.nan, "ci_low": np.nan, "ci_high": np.nan, "n_samples": 0}
+            {"run_id": run_id, "metric_x": "consensus_score_all_vendors", "metric_y": "permission_entropy", "spearman_rho": np.nan, "p_value": np.nan, "ci_low": np.nan, "ci_high": np.nan, "n_samples": 0}
         ])
         return out, "No valid samples after consensus vendor-count filtering; association analysis not computed.\n"
     rows: list[dict[str, Any]] = []
@@ -94,14 +94,25 @@ def build_permission_discriminability_rank(
     permission_matrix_df: pd.DataFrame,
     run_id: str,
 ) -> pd.DataFrame:
-    merged = sample_core_df[["sample_id", "type_slug"]].merge(permission_matrix_df, on="sample_id", how="left").fillna(0)
+    core = sample_core_df
+    if "permission_status" in core:
+        core = core.loc[core["permission_status"].isin(["VALID", "VALID_EMPTY"])]
+    merged = core[["sample_id", "type_slug"]].merge(permission_matrix_df, on="sample_id", how="inner")
     permission_cols = [c for c in merged.columns if c not in {"sample_id", "type_slug"}]
     if not permission_cols:
         return pd.DataFrame()
+    merged[permission_cols] = merged[permission_cols].apply(pd.to_numeric, errors="coerce")
+    merged = merged.dropna(subset=permission_cols)
+    if merged.empty:
+        return pd.DataFrame()
+    if "permission_status" in core:
+        empty_ids = core.loc[core["permission_status"].eq("VALID_EMPTY"), "sample_id"]
+        if merged.loc[merged["sample_id"].isin(empty_ids), permission_cols].ne(0).any(axis=None):
+            raise ValueError("VALID_EMPTY conflicts with the permission matrix")
     label = merged["type_slug"].astype(str)
     rows: list[dict[str, Any]] = []
     for permission in permission_cols:
-        present = pd.to_numeric(merged[permission], errors="coerce").fillna(0).astype(int)
+        present = merged[permission].astype(int)
         p_value, cramers_v = chi2_presence_vs_multiclass(label, present)
         rows.append({"run_id": run_id, "permission": permission, "chi2_p_value": p_value, "cramers_v": cramers_v, "global_support": int(present.sum())})
     out = pd.DataFrame(rows)

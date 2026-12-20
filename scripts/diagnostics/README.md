@@ -12,7 +12,7 @@ The canonical implementations are **here**. Import them as **`scripts.diagnostic
 | [`inspect_engine_score_matrix.py`](inspect_engine_score_matrix.py) | Engine score matrix |
 | [`inspect_module_size_hotspots.py`](inspect_module_size_hotspots.py) | Module/function size |
 | [`inspect_vendor_column_opportunities.py`](inspect_vendor_column_opportunities.py) | Vendor columns |
-| [`inspect_vendor_missing_patterns.py`](inspect_vendor_missing_patterns.py) | Missing patterns |
+| [`inspect_vendor_missing_patterns.py`](inspect_vendor_missing_patterns.py) | Missing patterns; requires explicit `--option-file` and `--database`, and a configured host or socket. |
 | [`inspect_vendor_parser_health.py`](inspect_vendor_parser_health.py) | Parser health |
 | [`export_label_authority_vendor_evidence.py`](export_label_authority_vendor_evidence.py) | Parser-enriched long-form vendor-label evidence export for label-authority rollout |
 | [`label_authority_schema_readiness.py`](label_authority_schema_readiness.py) | Read-only Erebus readiness audit for the label-authority schema pack |

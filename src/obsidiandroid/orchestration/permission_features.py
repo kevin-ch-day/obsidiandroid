@@ -130,9 +130,11 @@ def augment_grouped_permission_counts(permission_df: pd.DataFrame, feature_df: p
     return merged
 
 
-def _sanitize_permission_name(permission: str) -> str:
+def permission_token_feature_column(permission: str) -> str:
     token = _TOKEN_PATTERN.sub("_", str(permission).strip().lower()).strip("_")
-    return token or "unknown_permission"
+    if token in {"total_count", "normal_count", "dangerous_count", "oem_count"}:
+        return f"perm__token__{token}"
+    return f"perm__{token or 'unknown_permission'}"
 
 
 def _iter_chunks(values: list[int], chunk_size: int = 500) -> Iterable[list[int]]:
@@ -463,7 +465,7 @@ def build_permission_feature_frame(
     if not bow_df.empty:
         bow = pd.crosstab(bow_df["sample_id"], bow_df["permission_string"])
         bow = (bow > 0).astype(int)
-        bow.columns = [f"perm__{_sanitize_permission_name(col)}" for col in bow.columns]
+        bow.columns = [permission_token_feature_column(col) for col in bow.columns]
         # Distinct raw permissions can collapse to one feature name after
         # punctuation is sanitized.  Keep presence semantics and unique column
         # names before merging with count features.

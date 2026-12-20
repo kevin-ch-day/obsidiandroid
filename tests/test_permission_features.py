@@ -8,6 +8,19 @@ import pytest
 from obsidiandroid.orchestration import permission_features
 
 
+def test_literal_feature_does_not_shadow_aggregate(monkeypatch):
+    rows = pd.DataFrame({
+        "sample_id": [1, 1], "permission_string": ["total-count", "example.P"],
+        "permission_source": ["UNKNOWN"] * 2, "protection_level": ["UNKNOWN"] * 2,
+    })
+    monkeypatch.setattr(permission_features, "_fetch_permission_rows", lambda _: rows)
+    result = permission_features.build_permission_feature_frame(
+        pd.DataFrame({"sample_id": [1]}), min_permission_support=1
+    )
+    assert result["perm__total_count"].tolist() == [2]
+    assert result["perm__token__total_count"].tolist() == [1]
+
+
 @pytest.fixture(autouse=True)
 def _permit_baseline_legacy_feature_tests(monkeypatch):
     """Existing legacy feature tests exercise features, not the V2 gate."""

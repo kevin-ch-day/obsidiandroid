@@ -13,7 +13,7 @@ from typing import Any, Iterable, Mapping
 
 import pandas as pd
 
-PROTECTION_LANE_CONTRACT_VERSION = "2.0.0"
+PROTECTION_LANE_CONTRACT_VERSION = "2.0.1"
 GOVERNANCE_FIELD_CONTRACT_VERSION = "1.0.0"
 
 # Exactly one headline reporting lane per token (v2).
@@ -261,14 +261,16 @@ def attach_protection_lanes(audit: pd.DataFrame) -> pd.DataFrame:
 
 
 def permission_lane_lookup(audit: pd.DataFrame) -> dict[str, str]:
-    """Map lowercased permission_string → headline lane."""
+    """Map pooled reporting keys to a lane only when their evidence agrees."""
     framed = attach_protection_lanes(audit)
     if "permission_string" not in framed.columns:
         return {}
     out: dict[str, str] = {}
     for row in framed.itertuples(index=False):
-        key = str(getattr(row, "permission_string")).strip().lower()
-        out[key] = str(getattr(row, "protection_governance_lane"))
+        key = str(row.permission_string).strip().lower()
+        lane = str(row.protection_governance_lane)
+        if out.setdefault(key, lane) != lane:
+            out[key] = LANE_UNKNOWN_UNRESOLVED
     return out
 
 

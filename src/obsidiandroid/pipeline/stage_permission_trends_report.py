@@ -2521,9 +2521,11 @@ def _build_banker_permission_enrichment(
 ) -> pd.DataFrame:
     merged = sample_core_df[["sample_id", "type_slug"]].merge(permission_matrix_df, on="sample_id", how="left").fillna(0)
     permission_cols = [c for c in merged.columns if c not in {"sample_id", "type_slug"}]
-    if not permission_cols:
+    if merged.empty or not permission_cols:
         return pd.DataFrame()
     banker = merged["type_slug"].eq("banker")
+    if not banker.any() or banker.all():
+        return pd.DataFrame()
     rows: list[dict[str, Any]] = []
     for permission in permission_cols:
         present = pd.to_numeric(merged[permission], errors="coerce").fillna(0).astype(int) > 0

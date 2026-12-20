@@ -16,9 +16,9 @@ import numpy as np
 import pandas as pd
 
 from config import app_config
-
 from obsidiandroid.cli.ui import display as du
 from obsidiandroid.common import output_hygiene as oh
+from obsidiandroid.common.preserve_directory import publish_staged_directory
 from obsidiandroid.pipeline.manifest.paper_evidence import (
     build_manuscript_table_constants,
     validate_paper_contract_bundle,
@@ -31,12 +31,14 @@ from obsidiandroid.pipeline.manifest.paper_export_contracts import (
     missing_required_paper_sources,
 )
 from obsidiandroid.pipeline.manifest.paper_export_paths import (
-    build_paper_export_settings,
     build_paper_docs_paths,
     build_paper_export_profile_payload,
+    build_paper_export_settings,
     build_paper_exports_manifest_payload,
 )
-from obsidiandroid.pipeline.manifest.paper_export_registry import build_paper_registry_payload
+from obsidiandroid.pipeline.manifest.paper_export_registry import (
+    build_paper_registry_payload,
+)
 from obsidiandroid.pipeline.manifest.paper_figure_renderers import (
     annotate_confusion_matrix_with_metrics,
     export_paper_figure_qc,
@@ -46,6 +48,7 @@ from obsidiandroid.pipeline.manifest.paper_figure_renderers import (
     render_pipeline_architecture_figure,
 )
 from obsidiandroid.reporting.latex_tables import LatexTableSpec, render_tabular
+
 
 def build_paper_model_comparison_table(*, source_path: Path, output_path: Path) -> None:
     """Build compact paper model-comparison table for RF/XGB/LR only."""
@@ -508,9 +511,6 @@ def build_strict_paper2_exports(
     """Build strict Paper #2 export set and fail on missing locked artifacts."""
     paper_exports_root = run_root / "paper_exports"
     if not bool(paper_mode):
-        if paper_exports_root.exists():
-            shutil.rmtree(paper_exports_root)
-            du.print_info("[EXPORT] Removed stale strict publication exports (evidence/publication mode OFF).")
         du.print_info("[EXPORT] Strict publication export skipped (evidence/publication mode OFF).")
         return {
             "profile": {
@@ -524,7 +524,7 @@ def build_strict_paper2_exports(
     contract_version = "paper2.v2"
     temp_export_root = run_root / f"paper_exports.__tmp__{uuid4().hex[:8]}"
     if temp_export_root.exists():
-        shutil.rmtree(temp_export_root, ignore_errors=True)
+        raise FileExistsError("paper export staging path already exists")
 
     export_contract = build_paper_export_contract(
         run_root=run_root,
@@ -559,6 +559,7 @@ def build_strict_paper2_exports(
     table_inputs: dict[str, list[str]] = {}
     validation_summary: dict[str, Any] = {}
     export_settings = build_paper_export_settings(app_config_obj=app_config)
+    temp_export_root.mkdir()
     try:
         fig_dir = temp_export_root / "figures"
         tab_dir = temp_export_root / "tables"
@@ -906,14 +907,9 @@ def build_strict_paper2_exports(
         )
         exported_paths.append(str(export_manifest_path))
 
-        if paper_exports_root.exists():
-            shutil.rmtree(paper_exports_root)
-        temp_export_root.replace(paper_exports_root)
+        publish_staged_directory(temp_export_root, paper_exports_root)
     except Exception:
-        if temp_export_root.exists():
-            shutil.rmtree(temp_export_root, ignore_errors=True)
-        if paper_exports_root.exists():
-            shutil.rmtree(paper_exports_root, ignore_errors=True)
+        # Preserve partial staging evidence for diagnosis and recovery.
         raise
 
     return {

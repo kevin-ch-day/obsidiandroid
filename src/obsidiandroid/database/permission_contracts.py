@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from . import db_engine
 
-
 _PERMISSION_OBS_NORM_AVAILABLE: bool | None = None
 
 
@@ -162,6 +161,16 @@ def catalog_identity_expr(*, raw_expr: str, alias_alias: str = "als") -> str:
     als = _sql_ident(alias_alias)
     raw = _sql_expr(raw_expr)
     return f"COALESCE({als}.canonical_token, {raw})"
+
+
+def catalog_identity_join_predicate(*, raw_expr: str) -> str:
+    """Resolve an accepted catalog identity from the observation's exact bytes."""
+    raw = _sql_expr(raw_expr)
+    return (
+        f"pi.canonical_permission = {raw}"
+        f" AND BINARY pi.canonical_permission = BINARY {raw}"
+        " AND pi.identity_status IN ('ACCEPTED', 'RETIRED')"
+    )
 
 
 def vt_current_join(

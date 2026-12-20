@@ -378,6 +378,8 @@ def test_cleanup_main_syncs_promoted_pointers_even_without_delete_targets(
     capsys,
 ) -> None:
     output_dir = tmp_path / "output"
+    logs_root = tmp_path / "logs"
+    monkeypatch.setattr(coa, "project_logs_root", lambda: logs_root)
     diagnostics_dir = output_dir / "diagnostics"
     diagnostics_dir.mkdir(parents=True, exist_ok=True)
     promoted_dir = output_dir / "promoted"
@@ -408,7 +410,8 @@ def test_cleanup_main_syncs_promoted_pointers_even_without_delete_targets(
 
     monkeypatch.setattr(
         "sys.argv",
-        ["cleanup_output_artifacts.py", "--output-dir", str(output_dir), "--apply"],
+        ["cleanup_output_artifacts.py", "--output-dir", str(output_dir), "--apply",
+         "--confirm-output-dir", str(output_dir.resolve()), "--confirm-log-dir", str(logs_root.resolve())],
     )
 
     coa.main()
@@ -432,7 +435,8 @@ def test_cleanup_main_prunes_empty_runtime_dirs_even_without_other_targets(
     monkeypatch.setattr(coa, "project_logs_root", lambda: logs_root)
     monkeypatch.setattr(
         "sys.argv",
-        ["cleanup_output_artifacts.py", "--output-dir", str(output_dir), "--apply"],
+        ["cleanup_output_artifacts.py", "--output-dir", str(output_dir), "--apply",
+         "--confirm-output-dir", str(output_dir.resolve()), "--confirm-log-dir", str(logs_root.resolve())],
     )
 
     coa.main()
@@ -500,3 +504,109 @@ def test_cleanup_never_treats_a_manifest_container_as_a_run(tmp_path: Path) -> N
     )
 
     assert output_dir / "runs" / "majorfam_benchmark" not in set(targets)
+
+
+def test_cleanup_apply_requires_confirmation_of_both_roots(tmp_path, monkeypatch):
+    import pytest
+
+    output = tmp_path / "output"
+    output.mkdir(exist_ok=True)
+    logs = tmp_path / "logs"
+    monkeypatch.setattr(coa, "project_logs_root", lambda: logs)
+    monkeypatch.setattr(coa, "_prune_empty_runtime_log_dirs", lambda _: pytest.fail("unexpected mutation"))
+    monkeypatch.setattr("sys.argv", ["cleanup_output_artifacts.py", "--output-dir", str(output), "--apply"])
+    with pytest.raises(SystemExit) as exc:
+        coa.main()
+    assert exc.value.code == 2
+    monkeypatch.setattr(
+        "sys.argv",
+        ["cleanup_output_artifacts.py", "--output-dir", str(output), "--apply",
+         "--confirm-output-dir", str(output.resolve()), "--confirm-log-dir", str(tmp_path / "wrong")],
+    )
+    with pytest.raises(SystemExit) as exc:
+        coa.main()
+    assert exc.value.code == 2
+
+
+def test_cleanup_defaults_to_no_mutation(tmp_path, monkeypatch, capsys):
+    import pytest
+
+    output = tmp_path / "output"
+    output.mkdir(exist_ok=True)
+    sentinel = output / "synthetic.txt"
+    sentinel.write_text("synthetic", encoding="utf-8")
+    monkeypatch.setattr(coa, "_collect_targets", lambda *args, **kwargs: [sentinel])
+    monkeypatch.setattr(coa, "_remove_path", lambda *_: pytest.fail("unexpected deletion"))
+    monkeypatch.setattr(coa, "_prune_empty_runtime_log_dirs", lambda *_: pytest.fail("unexpected deletion"))
+    monkeypatch.setattr("sys.argv", ["cleanup_output_artifacts.py", "--output-dir", str(output)])
+    coa.main()
+    assert sentinel.read_text(encoding="utf-8") == "synthetic"
+    assert "Dry-run only" in capsys.readouterr().out
+
+
+def test_remove_path_refuses_directory_symlink(tmp_path):
+    import pytest
+
+    external = tmp_path / "external"
+    external.mkdir()
+    sentinel = external / "synthetic.txt"
+    sentinel.write_text("synthetic", encoding="utf-8")
+    link = tmp_path / "link"
+    link.symlink_to(external, target_is_directory=True)
+    with pytest.raises(ValueError, match="symlink"):
+        coa._remove_path(link)
+    assert sentinel.read_text(encoding="utf-8") == "synthetic"
+
+
+def test_cleanup_preflight_refuses_symlink_parent_escape(tmp_path):
+    import pytest
+
+    output = tmp_path / "output"
+    output.mkdir(exist_ok=True)
+    external = tmp_path / "external"
+    external.mkdir()
+    (external / "synthetic.txt").write_text("synthetic", encoding="utf-8")
+    (output / "link").symlink_to(external, target_is_directory=True)
+    with pytest.raises(ValueError, match="outside"):
+        coa._validate_cleanup_targets([output / "link" / "synthetic.txt"], [output, tmp_path / "logs"])
+
+
+def test_cleanup_preflights_all_targets_before_any_deletion(tmp_path, monkeypatch):
+    import pytest
+
+    output = tmp_path / "output"
+    output.mkdir(exist_ok=True)
+    logs = tmp_path / "logs"
+    safe = output / "safe.txt"
+    safe.write_text("synthetic", encoding="utf-8")
+    external = tmp_path / "external"
+    external.mkdir()
+    outside = external / "synthetic.txt"
+    outside.write_text("synthetic", encoding="utf-8")
+    (output / "link").symlink_to(external, target_is_directory=True)
+    monkeypatch.setattr(coa, "project_logs_root", lambda: logs)
+    monkeypatch.setattr(coa, "_collect_targets", lambda *a, **kw: [safe, output / "link" / outside.name])
+    monkeypatch.setattr(
+        "sys.argv",
+        ["cleanup_output_artifacts.py", "--output-dir", str(output), "--apply",
+         "--confirm-output-dir", str(output.resolve()), "--confirm-log-dir", str(logs.resolve())],
+    )
+    with pytest.raises(SystemExit) as exc:
+        coa.main()
+    assert exc.value.code == 2
+    assert safe.exists() and outside.exists()
+
+
+def test_remove_path_refuses_nested_symlink_before_removing_siblings(tmp_path):
+    import pytest
+
+    target = tmp_path / "target"
+    target.mkdir()
+    sibling = target / "synthetic.txt"
+    sibling.write_text("synthetic", encoding="utf-8")
+    external = tmp_path / "external"
+    external.mkdir()
+    (target / "link").symlink_to(external, target_is_directory=True)
+    with pytest.raises(ValueError, match="symlink"):
+        coa._remove_path(target)
+    assert sibling.exists()

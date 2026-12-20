@@ -9,7 +9,7 @@ or Erebus queries are performed by the composers.
 
 | Field | Value |
 | --- | --- |
-| `protection_lane_contract_version` | `2.0.0` (artifact-only) |
+| `protection_lane_contract_version` | `2.0.1` (artifact-only) |
 | Enriched companion | `2.1.0` via [`PERMISSION_AUTHORITY_ENRICHMENT_CONTRACT.md`](PERMISSION_AUTHORITY_ENRICHMENT_CONTRACT.md) |
 | `governance_field_contract_version` | `1.0.0` |
 
@@ -39,6 +39,11 @@ Every governed permission token maps to **exactly one** of:
 
 A permission with base `signature` and flag `privileged` retains both facts
 even when its headline lane is `aosp_signature_privileged`.
+
+Some reports pool spellings into lowercase, whitespace-trimmed lookup keys.
+When the audit rows sharing a pooled key disagree on their lane, that lookup
+returns `unknown_unresolved` regardless of input order. The pooled key is a
+reporting convenience and does not establish exact permission identity.
 
 ## Classification precedence
 

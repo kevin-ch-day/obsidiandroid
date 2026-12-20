@@ -33,7 +33,7 @@ from obsidiandroid.reporting.type_permission_pattern_report import (
     sha256_file,
 )
 
-PAIRWISE_COMPOSER_VERSION = "1.2.0"
+PAIRWISE_COMPOSER_VERSION = "1.2.2"
 PAIRWISE_SCHEMA_VERSION = "type_permission_pairwise_v3"
 
 # Keep in sync with type_permission_protection.PAIRWISE_PROTECTION_EMPTY_COLUMNS.
@@ -181,6 +181,21 @@ def resolve_pairwise_inputs(run_root: Path, run_id: str) -> dict[str, Path]:
     return {key: path for key, path in paths.items() if path.is_file()}
 
 
+def _align_pairwise_inputs(
+    features: pd.DataFrame, labels: pd.DataFrame, feature_columns: list[str]
+) -> tuple[pd.DataFrame, np.ndarray]:
+    """Require complete, one-to-one sample alignment and binary indicators."""
+    if features["sample_id"].isna().any() or labels["sample_id"].isna().any():
+        raise ValueError("missing sample identity in aligned pairwise inputs")
+    merged = features.merge(labels, on="sample_id", how="outer", validate="one_to_one", indicator=True)
+    if not merged["_merge"].eq("both").all():
+        raise ValueError("aligned pairwise features and labels differ in sample membership")
+    matrix = merged[feature_columns].to_numpy(dtype=np.float64)
+    if not np.isin(matrix, [0, 1]).all():
+        raise ValueError("expected complete binary permission indicators in the pairwise matrix")
+    return merged, matrix
+
+
 def load_vocab_table(
     audit_path: Path,
     *,
@@ -190,7 +205,13 @@ def load_vocab_table(
     retained_only: bool = True,
 ) -> pd.DataFrame:
     """Select governed permission vocabulary for pairwise mining."""
-    audit = pd.read_csv(audit_path)
+    audit = pd.read_csv(audit_path).drop_duplicates()
+    # A shared indicator cannot establish which exact spelling produced it.
+    # Check the complete audit before support or lane filters hide collisions.
+    counts = audit.groupby("feature_column", dropna=False)["feature_column"].transform("size")
+    valid_name = audit["permission_string"].map(lambda value: isinstance(value, str) and bool(value))
+    valid_feature = audit["feature_column"].map(lambda value: isinstance(value, str) and bool(value))
+    audit = audit.loc[counts.eq(1) & valid_name & valid_feature]
     feat = set(feature_columns)
     frame = audit[audit["feature_column"].astype(str).isin(feat)].copy()
     if retained_only and "retained_after_pruning" in frame.columns:
@@ -524,14 +545,12 @@ def compose_type_permission_pairwise_report(
     perm_cols = vocab["feature_column"].astype(str).tolist()
     features = pd.read_csv(feature_path, usecols=["sample_id"] + perm_cols)
     labels = pd.read_csv(label_path, usecols=["sample_id", "type_slug", "family_canonical"])
-    merged = features.merge(labels, on="sample_id", how="inner")
+    feature_order = vocab["feature_column"].astype(str).tolist()
+    merged, matrix = _align_pairwise_inputs(features, labels, feature_order)
     merged["type_slug"] = merged["type_slug"].fillna("(null)").astype(str)
     merged["family_canonical"] = merged["family_canonical"].fillna("").astype(str)
 
     permission_names = vocab["permission_string"].astype(str).tolist()
-    feature_order = vocab["feature_column"].astype(str).tolist()
-    matrix = merged[feature_order].fillna(0).to_numpy(dtype=np.float64)
-    matrix = (matrix > 0).astype(np.float64)
 
     unknown_vocab = load_vocab_table(
         audit_path,

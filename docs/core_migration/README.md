@@ -202,3 +202,8 @@ label/rename migrations 0004–0005. Its dedicated entry point is
 0001–0003 plus 0006 is valid; the general upgrader still checks the experiment
 prefix and rejects unreviewed partial experiment DDL. No prior SQL file changed.
 See [the operational contract](../OPERATIONAL_ASSESSMENT_V1.md#mariadb-persistence).
+
+The provisioning and upgrade CLIs require an explicit private `--option-file`
+with a named host or socket. Provisioning additionally requires `--confirm-target`
+matching its production schema, and upgrading requires `--target-database`.
+These safeguards do not authorize an operational database change.

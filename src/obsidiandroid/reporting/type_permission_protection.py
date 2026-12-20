@@ -477,7 +477,8 @@ def build_app_defined_permission_risk(
     """Identity-risk analysis for app-defined permission tokens."""
     thr = {**DEFAULT_THRESHOLDS, **(dict(thresholds) if thresholds else {})}
     framed = attach_protection_lanes(audit)
-    app = framed[framed["protection_governance_lane"] == "app_defined"].copy()
+    lanes = framed["permission_string"].map(_norm_perm).map(lane_lookup)
+    app = framed.loc[framed["protection_governance_lane"].eq("app_defined") & lanes.eq("app_defined")].copy()
     if app.empty:
         return pd.DataFrame()
     fam_prev = fam_prev.copy()

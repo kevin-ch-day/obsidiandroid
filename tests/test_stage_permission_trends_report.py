@@ -2970,3 +2970,51 @@ def test_resolve_bundle_artifact_path_prefers_behavior_safe_replacement(tmp_path
 
     assert direct == mixed_path.resolve()
     assert preferred == safe_path.resolve()
+
+
+def test_consensus_correlation_is_unavailable_with_no_eligible_samples():
+    metrics = pd.DataFrame({"sample_id": [1], "permission_entropy": [0.5]})
+    consensus = pd.DataFrame(
+        {"sample_id": [1], "vendor_count": [0], "consensus_score_all_vendors": [0.5]}
+    )
+    report, _ = stats.build_consensus_correlation_report(
+        pd.DataFrame(), pd.DataFrame(), consensus, "run",
+        sample_metrics_df=metrics, spearman_with_bootstrap_ci=lambda *_: pytest.fail("no cohort"),
+    )
+    assert report.loc[0, "n_samples"] == 0
+    assert pd.isna(report.loc[0, "spearman_rho"])
+
+
+@pytest.mark.parametrize("group", ["banker", "other"])
+def test_banker_enrichment_requires_both_groups(group):
+    samples = pd.DataFrame({"sample_id": [1], "type_slug": [group]})
+    matrix = pd.DataFrame({"sample_id": [1], "example_feature": [1]})
+    result = report_stage._build_banker_permission_enrichment(samples, matrix, "run", set())
+    assert result.empty
+
+
+def test_discriminability_uses_only_observed_matrix_rows(monkeypatch):
+    samples = pd.DataFrame({
+        "sample_id": [1, 2, 3, 4, 5],
+        "type_slug": ["a", "b", "a", "b", "a"],
+        "permission_status": ["VALID", "VALID_EMPTY", "MISSING", "VALID", "VALID"],
+    })
+    matrix = pd.DataFrame({"sample_id": [1, 2, 3, 4], "feature": [1, 0, 1, "unavailable"]})
+    observed = []
+    def record(labels, present):
+        observed.append((labels.tolist(), present.tolist()))
+        return 1.0, 0.0
+    monkeypatch.setattr(stats, "chi2_presence_vs_multiclass", record)
+    monkeypatch.setattr(stats, "mutual_information_scores", lambda *_: [0.0])
+    result = stats.build_permission_discriminability_rank(samples, matrix, "run")
+    assert observed == [(["a", "b"], [1, 0])]
+    assert result.loc[0, "global_support"] == 1
+    matrix.loc[1, "feature"] = 1
+    with pytest.raises(ValueError, match="VALID_EMPTY"):
+        stats.build_permission_discriminability_rank(samples, matrix, "run")
+
+
+def test_discriminability_returns_no_rank_for_unavailable_legacy_matrix():
+    samples = pd.DataFrame({"sample_id": [1], "type_slug": ["a"]})
+    matrix = pd.DataFrame({"sample_id": [1], "feature": ["unavailable"]})
+    assert stats.build_permission_discriminability_rank(samples, matrix, "run").empty

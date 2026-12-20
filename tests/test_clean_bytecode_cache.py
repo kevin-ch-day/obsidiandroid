@@ -10,7 +10,7 @@ def test_clean_bytecode_cache_respects_exclude_dirs(tmp_path):
     venv_cache.mkdir(parents=True)
     (venv_cache / "bar.pyc").write_text("x")
 
-    cbc.clean_bytecode_cache(target, exclude_dirs=["venv"])
+    cbc.clean_bytecode_cache(target, exclude_dirs=["venv"], apply=True, confirm_target=str(target.resolve()))
 
     assert not pycache.exists()
     assert (venv_cache / "bar.pyc").exists()
@@ -30,7 +30,7 @@ def test_clean_bytecode_cache_scopes_log_cleanup_to_target_root(tmp_path, monkey
     cwd_file.write_text("x")
 
     monkeypatch.chdir(tmp_path)
-    cbc.clean_bytecode_cache(target)
+    cbc.clean_bytecode_cache(target, apply=True, confirm_target=str(target.resolve()))
 
     assert not (target_logs / "target.log").exists()
     assert cwd_file.exists()
@@ -75,7 +75,7 @@ def test_clean_bytecode_cache_removes_build_and_pytest_artifacts(tmp_path):
     coverage_extra = target / ".coverage.unit"
     coverage_extra.write_text("x")
 
-    cbc.clean_bytecode_cache(target)
+    cbc.clean_bytecode_cache(target, apply=True, confirm_target=str(target.resolve()))
 
     assert not build_dir.exists()
     assert not egg_info_dir.exists()
@@ -87,3 +87,26 @@ def test_clean_bytecode_cache_removes_build_and_pytest_artifacts(tmp_path):
     assert not htmlcov_dir.exists()
     assert not coverage_file.exists()
     assert not coverage_extra.exists()
+
+
+def test_cleanup_defaults_to_no_mutation(tmp_path):
+    target = tmp_path / "target"
+    logs = target / "logs"
+    logs.mkdir(parents=True)
+    sentinel = logs / "synthetic.log"
+    sentinel.write_text("synthetic", encoding="utf-8")
+    cbc.clean_bytecode_cache(target)
+    assert sentinel.exists()
+
+
+def test_cleanup_requires_exact_resolved_target_when_applying(tmp_path):
+    import pytest
+
+    target = tmp_path / "target"
+    logs = target / "logs"
+    logs.mkdir(parents=True)
+    sentinel = logs / "synthetic.log"
+    sentinel.write_text("synthetic", encoding="utf-8")
+    with pytest.raises(ValueError, match="confirm_target"):
+        cbc.clean_bytecode_cache(target, apply=True)
+    assert sentinel.exists()

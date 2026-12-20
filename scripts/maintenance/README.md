@@ -7,8 +7,8 @@ authorization after reviewing their dry-run output.
 | Script | Effect | Safeguard |
 | --- | --- | --- |
 | `backfill_permission_trends_warehouse.py` | Persists an existing permission-trends bundle into warehouse tables. | Run only for a reviewed run ID and bundle; this is an explicit persistence operation. |
-| `cleanup_output_artifacts.py` | Removes stale output artifacts and runtime logs while retaining configured recent runs and any explicit `--retain-run-id` historical evidence. | Default is dry-run; deletion requires `--apply`. |
-| `fresh_pipeline_reset.py` | Wipes configured pipeline output to create a clean next-run layout. | Default is dry-run; destructive reset requires `--yes`. |
+| `cleanup_output_artifacts.py` | Removes stale output artifacts and runtime logs while retaining configured recent runs and any explicit `--retain-run-id` historical evidence. | Default is dry-run; deletion requires `--apply`, `--confirm-output-dir` and `--confirm-log-dir` equal to the respective resolved paths. |
+| `fresh_pipeline_reset.py` | Wipes configured pipeline output to create a clean next-run layout. | Default is dry-run; destructive reset requires `--yes` and `--confirm-output-dir` equal to the resolved output path. |
 
 Run from the repository root. Keep a runbook or review record for every apply
 operation; these commands are intentionally separated from read-only reports.

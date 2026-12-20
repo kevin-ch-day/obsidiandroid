@@ -9,6 +9,7 @@ Exports high-frequency labels where parsing still fails:
 from __future__ import annotations
 
 from pathlib import Path
+import argparse
 import sys
 from collections import Counter
 import pandas as pd
@@ -18,11 +19,11 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from scripts._bootstrap import prepare_script_runtime
+from scripts._bootstrap import prepare_script_runtime  # noqa: E402
 
 prepare_script_runtime(__file__)
 
-from obsidiandroid.common.repo_paths import ensure_repo_src_on_sys_path
+from obsidiandroid.common.repo_paths import ensure_repo_src_on_sys_path  # noqa: E402
 
 ensure_repo_src_on_sys_path()
 
@@ -84,15 +85,17 @@ def _collect_vendor_labels(cur, vendor_col: str) -> list[str]:
     return [row[0] for row in cur.fetchall()]
 
 
-def run_inspection() -> pd.DataFrame:
-    conn = mysql.connector.connect(
-        host="localhost",
-        port=3306,
-        user="root",
-        password="",
-        database="erebus_database_dev",
-    )
+def run_inspection(option_file: Path, database: str) -> pd.DataFrame:
+    from scripts.core_migration.explicit_rehearsal_target import require_explicit_rehearsal_transport
+
+    if not option_file.is_file() or option_file.stat().st_mode & 0o077:
+        raise PermissionError("a private client option file is required")
+    if not database.strip():
+        raise ValueError("an explicit database schema is required")
+    require_explicit_rehearsal_transport(option_file)
+    conn = mysql.connector.connect(option_files=str(option_file), database=database, autocommit=False)
     cur = conn.cursor()
+    cur.execute("SET SESSION TRANSACTION READ ONLY")
 
     rows: list[dict] = []
     for vendor, parser in PARSER_MAP.items():
@@ -143,11 +146,15 @@ def run_inspection() -> pd.DataFrame:
 
 
 def main() -> int:
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    df = run_inspection()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--option-file", required=True, type=Path)
+    parser.add_argument("--database", required=True)
+    args = parser.parse_args()
+    df = run_inspection(args.option_file, args.database)
     if df.empty:
         print("[WARN] No missing-pattern rows generated.")
         return 1
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     df.to_csv(CSV_OUT, index=False)
     print(f"[OK] Exported: {CSV_OUT}")
     print(df.head(20).to_string(index=False))

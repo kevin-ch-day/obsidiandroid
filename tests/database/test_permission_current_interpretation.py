@@ -8,6 +8,107 @@ from obsidiandroid.database.permission_current_interpretation import (
 )
 
 
+def test_interpretation_requires_exact_identity_and_fact_evidence() -> None:
+    token = "synthetic" + ".permission.Example"
+    for supplied in (" " + token, token + " ", token + ".Other"):
+        result = interpret_permission_evidence(
+            token=token,
+            identity={"canonical_permission": supplied, "authority_class": "AOSP_PUBLIC",
+                      "compatibility_protection_expression": "dangerous"},
+        )
+        assert not result.platform_authority_accepted
+        assert result.protection_result is None
+
+    mismatched_fact = interpret_permission_evidence(
+        token=token,
+        fact={"permission_string": token + " ", "fact_scope": "provider_permission",
+              "authority_source_type": "aosp_framework", "protection_level": "dangerous"},
+    )
+    assert mismatched_fact.authority_scope != "AOSP_PROVIDER_ACL"
+    assert mismatched_fact.protection_result is None
+
+    unrelated_fact = interpret_permission_evidence(
+        token=token,
+        identity={"canonical_permission": token, "authority_class": "AOSP_PUBLIC"},
+        fact={"permission_string": token + ".Other", "protection_level": "dangerous"},
+    )
+    assert unrelated_fact.platform_authority_accepted
+    assert unrelated_fact.protection_result is None
+
+    non_ascii_case = interpret_permission_evidence(
+        token="synthetic.permission.Key",
+        identity={"canonical_permission": "synthetic.permission.key", "authority_class": "AOSP_PUBLIC"},
+    )
+    assert non_ascii_case.identifier_recognition != "CASE_ONLY_CANONICAL_CANDIDATE"
+    assert not non_ascii_case.platform_authority_accepted
+
+
+def test_unaccepted_identity_cannot_create_platform_authority() -> None:
+    token = "synthetic" + ".permission.Example"
+    for status in ("CANDIDATE", "REJECTED", "UNRECOGNIZED"):
+        result = interpret_permission_evidence(
+            token=token,
+            identity={"canonical_permission": token, "identity_status": status,
+                      "authority_class": "AOSP_PUBLIC",
+                      "compatibility_protection_expression": "dangerous"},
+        )
+        assert not result.platform_authority_accepted
+        assert result.protection_result is None
+
+
+def test_no_selected_declaration_withholds_protection() -> None:
+    token = "synthetic" + ".permission.Example"
+    result = interpret_permission_evidence(
+        token=token,
+        identity={"canonical_permission": token, "authority_class": "AOSP_PUBLIC",
+                  "has_selected_declaration": 0,
+                  "compatibility_protection_expression": "dangerous"},
+    )
+    assert result.platform_authority_accepted
+    assert result.declaration_state == "NO_SELECTED_DECLARATION"
+    assert result.protection_result is None
+
+    columns = interpretation_selects(historical_source_expr="NULL", raw_expr="o.permission_string")
+    assert "pi.declaration_revision_id IS NULL THEN 'NO_SELECTED_DECLARATION'" in columns["current_declaration_state"]
+    assert "WHEN pi.declaration_revision_id IS NOT NULL" in columns["safe_protection_expression"]
+    assert "WHEN pi.permission_id IS NULL" in columns["safe_protection_expression"]
+    assert "NOT COALESCE(" in columns["safe_protection_expression"]
+    assert "([|][a-z0-9_]+)*$" in columns["safe_protection_expression"]
+    assert "NOT REGEXP '[|](normal|dangerous|signature|signatureorsystem)([|]|$)'" in columns["safe_protection_expression"]
+
+
+def test_source_fact_protection_requires_one_valid_base() -> None:
+    token = "synthetic" + ".permission.Example"
+    for expression, expected in (
+        ("signatureBogus", None),
+        ("dangerous|normal", None),
+        ("signatureOrSystem", "signatureOrSystem"),
+        ("dangerous|privileged", "dangerous|privileged"),
+    ):
+        result = interpret_permission_evidence(
+            token=token,
+            fact={"permission_string": token, "fact_scope": "provider_permission",
+                  "authority_source_type": "aosp_framework_manifest", "protection_level": expression},
+        )
+        assert result.protection_result == expected
+
+
+def test_unrecognized_source_and_other_token_hints_do_not_set_authority() -> None:
+    token = "synthetic" + ".permission.Example"
+    fact = {"permission_string": token, "fact_scope": "provider_permission",
+            "authority_source_type": "aosp_unverified", "protection_level": "dangerous"}
+    result = interpret_permission_evidence(token=token, fact=fact)
+    assert result.authority_scope == "UNKNOWN"
+    assert result.protection_result is None
+
+    fact["authority_source_type"] = "aosp_framework_manifest"
+    other = {"token_value": token + ".Other", "token_class": "intent_action"}
+    anomaly = {"token_value": token + ".Other", "anomaly_class": "typo_variant"}
+    result = interpret_permission_evidence(token=token, fact=fact, non_permission=other, anomaly=anomaly)
+    assert result.authority_scope == "AOSP_PROVIDER_ACL"
+    assert result.protection_result == "dangerous"
+
+
 def test_androidx_dynamic_receiver_pattern_is_exact_and_package_scoped() -> None:
     assert is_androidx_dynamic_receiver_permission(
         "com.example.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
@@ -46,6 +147,7 @@ def test_current_interpretation_preserves_condition_and_withholds_conflict() -> 
     )
     assert conditioned.declaration_state == "CONDITIONED"
     assert conditioned.feature_dependency == "screen.recording.flag"
+    assert conditioned.protection_result is None
     assert conflict.identifier_recognition == "EXACT_ACCEPTED_CANONICAL"
     assert conflict.protection_result is None
 
@@ -179,7 +281,7 @@ def test_exact_catalog_identity_rejects_nonexact_historical_fact() -> None:
     assert exact.protection_result == "dangerous"
 
 
-def test_case_only_catalog_identity_wins_over_lowercase_anomaly() -> None:
+def test_case_only_catalog_identity_is_diagnostic_with_anomaly() -> None:
     decision = interpret_permission_evidence(
         token="android.permission.internet",
         identity={
@@ -193,10 +295,10 @@ def test_case_only_catalog_identity_wins_over_lowercase_anomaly() -> None:
         },
     )
     assert decision.identifier_recognition == "CASE_ONLY_CANONICAL_CANDIDATE"
-    assert decision.authority_scope == "AOSP_PLATFORM"
-    assert decision.evidence_state == "ACCEPTED_CANONICAL"
-    assert decision.protection_result == "normal"
-    assert decision.platform_authority_accepted is True
+    assert decision.authority_scope == "UNKNOWN"
+    assert decision.evidence_state == "SOURCE_BACKED_IDENTIFIER_KIND"
+    assert decision.protection_result is None
+    assert decision.platform_authority_accepted is False
 
 
 def test_catalog_historical_and_fact_only_historical_stay_split() -> None:
@@ -243,13 +345,13 @@ def test_sql_guard_uses_deployed_views_and_withholds_unsafe_scalars() -> None:
     )
     sql = "\n".join([joins, *columns.values()])
     assert "android_permission_v1_current_permission" in sql
-    assert "COALESCE(als.canonical_token, ops.permission_string)" in sql
-    assert "ON pi.canonical_permission = COALESCE(als.canonical_token, ops.permission_string)" in sql
-    assert "AND BINARY pi.canonical_permission = BINARY COALESCE(als.canonical_token, ops.permission_string)" in sql
+    assert "ON pi.canonical_permission = ops.permission_string" in sql
+    assert "AND BINARY pi.canonical_permission = BINARY ops.permission_string" in sql
+    assert "pi.identity_status IN ('ACCEPTED', 'RETIRED')" in sql
     assert "ON piv.canonical_permission = pi.canonical_permission" in sql
     assert "AND BINARY piv.canonical_permission = BINARY pi.canonical_permission" in sql
-    assert "ON paf.permission_string = COALESCE(als.canonical_token, ops.permission_string)" in sql
-    assert "AND BINARY paf.permission_string = BINARY COALESCE(als.canonical_token, ops.permission_string)" in sql
+    assert "ON paf.permission_string = ops.permission_string" in sql
+    assert "AND BINARY paf.permission_string = BINARY ops.permission_string" in sql
     assert "BINARY als.raw_token = BINARY ops.permission_string" in sql
     assert "ON als.raw_token = ops.permission_string" in sql
     assert "BINARY a.constant_value = BINARY ops.permission_string" in sql
@@ -269,9 +371,10 @@ def test_sql_guard_uses_deployed_views_and_withholds_unsafe_scalars() -> None:
     assert "NOT_APPLICABLE" in columns["current_declaration_state"]
     assert "pi.identity_status = 'RETIRED'" in columns["current_declaration_state"]
     assert "pi.lifecycle IN" in columns["current_declaration_state"]
-    assert "BINARY paf.permission_string = BINARY COALESCE(als.canonical_token, ops.permission_string)" in columns["current_authority_scope"]
+    assert "BINARY paf.permission_string = BINARY ops.permission_string" in columns["current_authority_scope"]
     assert "fact_scope IN ('permission_definition','removed_api','provider_permission')" in sql
     assert "BINARY pnf.token_value = BINARY ops.permission_string" in sql
+    assert "AND BINARY pta.token_value = BINARY ops.permission_string" in sql
     assert "AND pi.permission_id IS NULL" in sql
     assert sql.count("pi.permission_id IS NULL") >= 2
     assert "pi.authority_class = 'OEM_OR_VENDOR'" in columns["current_authority_scope"]

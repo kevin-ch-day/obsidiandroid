@@ -12,8 +12,11 @@ import pandas as pd
 from config import app_config
 from obsidiandroid.common.cv_fold_config import safe_int_config_value
 from obsidiandroid.database import db_engine
-from obsidiandroid.orchestration.permission_features import PERMISSION_GROUP_DEFINITIONS
-from obsidiandroid.orchestration.permission_features import _fetch_permission_rows  # pylint: disable=protected-access
+from obsidiandroid.orchestration.permission_features import (
+    PERMISSION_GROUP_DEFINITIONS,
+    _fetch_permission_rows,  # pylint: disable=protected-access
+    permission_token_feature_column,
+)
 
 
 _REMEDIATION_LANE_POLICIES: dict[str, dict[str, str]] = {
@@ -182,8 +185,8 @@ def build_permission_feature_audit_rows(
         gc = int(global_counts.get(perm_token, 0))
         tier, _pis = _classify_perm_row(str(trow.get("permission_source", "")), str(trow.get("protection_level", "")))
 
-        sanitized = re.sub(r"[^a-z0-9]+", "_", perm_token).strip("_") or "unknown"
-        col_name = f"perm__{sanitized}"
+        sanitized = re.sub(r"[^a-z0-9]+", "_", perm_token).strip("_")
+        col_name = permission_token_feature_column(perm_token) if sanitized else "perm__unknown"
         pi_src_col = ""
         try:
             if "permission_source" in pdf.columns:

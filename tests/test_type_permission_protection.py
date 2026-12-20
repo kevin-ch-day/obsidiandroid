@@ -180,6 +180,15 @@ def test_app_defined_identity_risk_and_pairwise_lanes() -> None:
     }
     risk = build_app_defined_permission_risk(audit=audit, fam_prev=fam, lane_lookup=lookup)
     assert "identity_risk" in set(risk.reportability_status)
+    revised = build_app_defined_permission_risk(
+        audit=audit, fam_prev=fam, lane_lookup={**lookup, "com.example.foo": "unknown_unresolved"}
+    )
+    assert set(revised["permission"]) == {"com.shared.bar"}
+    unresolved = audit.copy()
+    unresolved.loc[0, "pi_bucket_source"] = "UNKNOWN"
+    unresolved.loc[0, "dangerous_bucket"] = "unknown"
+    conservative = build_app_defined_permission_risk(audit=unresolved, fam_prev=fam, lane_lookup=lookup)
+    assert set(conservative["permission"]) == {"com.shared.bar"}
     pairwise = pd.DataFrame(
         [
             {

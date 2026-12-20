@@ -59,13 +59,19 @@ def _assert_empty_target(option_file: Path) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--approve-production-schema", action="store_true")
-    parser.add_argument("--option-file", type=Path, default=Path.home() / ".my.cnf")
+    parser.add_argument("--option-file", type=Path, required=True)
+    parser.add_argument("--confirm-target", required=True)
     parser.add_argument("--receipt", type=Path, required=True)
     args = parser.parse_args()
     if not args.approve_production_schema:
         raise SystemExit("Refusing: pass --approve-production-schema after separate approval")
-    if not args.option_file.is_file():
+    if args.confirm_target != TARGET:
+        parser.error("--confirm-target must equal the exact production schema")
+    if not args.option_file.is_file() or args.option_file.stat().st_mode & 0o077:
         raise SystemExit("Refusing: protected local MariaDB option file is unavailable")
+    from scripts.core_migration.explicit_rehearsal_target import require_explicit_rehearsal_transport
+
+    require_explicit_rehearsal_transport(args.option_file)
     _assert_empty_target(args.option_file)
     factory = lambda database: _connect(args.option_file, database)
     result = apply_migrations(
